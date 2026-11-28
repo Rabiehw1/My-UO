@@ -359,77 +359,44 @@ namespace ClassicUO.Game.Managers
         {
             PlayerMobile player = World.Instance?.Player;
 
-            if (player == null || mobile == null || mobile.IsDead)
-                return false;
-
-            bool isPlayer = mobile == player;
-            bool isFriend = !isPlayer && FriendBandagingEnabled && FriendsListManager.Instance.IsFriend(mobile);
-            bool isAlly = !isPlayer && AllyBandagingEnabled && mobile.NotorietyFlag == NotorietyFlag.Ally;
-            bool isPet = !isPlayer && PetBandagingEnabled && mobile.IsRenamable;
-
-            if (!isPlayer && !isFriend && !isAlly && !isPet)
-                return false;
-
-            if (isPlayer && (DisableSelfHeal || IsRanger))
-                return false;
-
-            if (mobile.HitsMax <= 0)
-                return false;
-
-            return NeedsBandage(mobile);
+            return player != null && mobile != null && !mobile.IsDead && mobile.HitsMax > 0
+                && IsBandageTargetEnabled(player, mobile) && NeedsBandage(mobile);
         }
 
-        private bool ShouldAttemptHeal(Mobile mobile)
+        private bool IsBandageTargetEnabled(PlayerMobile player, Mobile mobile)
         {
-            PlayerMobile player = World.Instance.Player;
-            if (player == null || mobile == null)
-                return false;
+            if (IsRanger)
+                return PetBandagingEnabled && IsRangerBandagePet(mobile);
 
-            if (mobile.IsDead)
-                return false;
+            if (mobile == player)
+                return !DisableSelfHeal;
 
-            // Check if this is the player or a friend/ally
-            bool isPlayer = mobile == player;
-            bool isFriend = !isPlayer && FriendBandagingEnabled && FriendsListManager.Instance.IsFriend(mobile.Serial);
-            bool isAlly = !isPlayer && AllyBandagingEnabled && mobile.NotorietyFlag == NotorietyFlag.Ally;
-            bool isPet = !isPlayer && PetBandagingEnabled && mobile.IsRenamable;
-
-            if (!isPlayer && !isFriend && !isAlly && !isPet)
-                return false;
-
-            // Check if self-healing is disabled
-            if (isPlayer && (DisableSelfHeal || IsRanger))
-                return false;
-
-            // No healing beyond the configured bandage distance
-            if (mobile.Distance > BandageDistance)
-                return false;
-
-            // Guard against divide-by-zero and invul
-            if (mobile.HitsMax <= 0)
-                return false;
-
-            // Check for invul if enabled
-            if (CheckInvul && mobile.IsYellowHits)
-                return false;
-
-            // Check for hidden status if enabled
-            if (CheckHidden && mobile.IsHidden)
-                return false;
-
-            return NeedsBandage(mobile);
+            return (FriendBandagingEnabled && FriendsListManager.Instance.IsFriend(mobile.Serial))
+                || (AllyBandagingEnabled && mobile.NotorietyFlag == NotorietyFlag.Ally)
+                || (PetBandagingEnabled && mobile.IsRenamable);
         }
+
+        private bool ShouldAttemptHeal(Mobile mobile) =>
+            IsHealCandidate(mobile) && mobile.Distance <= BandageDistance
+            && !(CheckInvul && mobile.IsYellowHits) && !(CheckHidden && mobile.IsHidden);
 
         private bool NeedsBandage(Mobile mobile) =>
             (UseOnPoisoned && mobile.IsPoisoned)
             || HealingAssistantManager.HasMissingHealth(mobile.Hits, mobile.HitsMax, MissingHpThreshold);
 
+        private static bool IsRanger => Support.SupportAgentManager.UsesOmegaRangerRules(World.Instance);
+
+        /// <summary>Uses the shard's rename flag to check that a Veterinary target belongs to the player.</summary>
+        /// <param name="mobile">The resolved target, which may be a dead pet.</param>
+        /// <returns>True for an owned animal that is still present in the world.</returns>
+        internal static bool IsRangerBandagePet(Mobile mobile) =>
+            mobile is { IsPlayer: false, IsDestroyed: false, IsRenamable: true }
+            && !Mobile.IsHumanBody(mobile.OriginalGraphic);
+
         /// <summary>
         /// Whether a bandage may be sent right now: the previous one has run its course, no bandaging buff is
         /// showing (buff mode), and the player isn't dragging an item, which a double-click would disturb.
         /// </summary>
-        private static bool IsRanger => Support.SupportAgentManager.UsesOmegaRangerRules(World.Instance);
-
         private bool IsReadyToBandage(bool allowAfterFish = false) =>
             Time.Ticks >= _nextBandageTime
             && CanStartHeal(World.Instance)
@@ -447,7 +414,7 @@ namespace ClassicUO.Game.Managers
             if (mobile == null) return;
 
             // Leave any explicit auto-target waiting for its own cursor.
-            if (IsReadyToBandage(IsRanger && mobile != World.Instance.Player) && !TargetManager.NextAutoTarget.IsSet)
+            if (IsReadyToBandage(allowAfterFish: IsRanger) && !TargetManager.NextAutoTarget.IsSet)
             {
                 // A heal is being attempted, so refresh the retry deadline for this mobile.
                 _retryDeadlines[mobile.Serial] = Time.Ticks + MAX_RETRY_DURATION_MS;
@@ -461,7 +428,7 @@ namespace ClassicUO.Game.Managers
         /// <summary>Uses a bandage (or the self command) on <paramref name="mobile" /> and starts the bandage timer.</summary>
         /// <returns>True if something was sent; false when no bandage was found.</returns>
         internal bool TryTrainingBandage(Mobile mobile) =>
-            !IsBandaging && IsReadyToBandage(IsRanger && mobile != World.Instance.Player) && SendBandage(mobile);
+            !IsBandaging && IsReadyToBandage(allowAfterFish: IsRanger) && SendBandage(mobile);
 
         private bool SendBandage(Mobile mobile)
         {

@@ -1,3 +1,4 @@
+using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
 using Xunit;
 
@@ -5,6 +6,19 @@ namespace ClassicUO.UnitTests.Game.Managers;
 
 public sealed class HealingCursorTests
 {
+    [Theory]
+    [InlineData(0x0190, false, false, false)]
+    [InlineData(0x0190, true, false, false)]
+    [InlineData(0x00C8, true, true, false)]
+    [InlineData(0x00C8, false, false, false)]
+    [InlineData(0x00C8, true, false, true)]
+    public void RangerBandagesRequireAnOwnedPet(int body, bool renamable, bool player, bool allowed)
+    {
+        var target = new TestMobile { Graphic = (ushort)body, IsRenamable = renamable, IsPlayer = player };
+
+        Assert.Equal(allowed, BandageManager.IsRangerBandagePet(target));
+    }
+
     [Theory]
     [InlineData(TargetType.Beneficial)]
     [InlineData(TargetType.Neutral)]
@@ -73,5 +87,11 @@ public sealed class HealingCursorTests
         Assert.False(request.CanAnswer(CursorTarget.Object, TargetType.Cancel));
         Assert.False(request.CanAnswer(CursorTarget.CallbackTarget, TargetType.Neutral));
         Assert.True(request.CanAnswer(CursorTarget.Position, TargetType.Neutral));
+    }
+
+    private sealed class TestMobile() : Mobile(null)
+    {
+        // Keep the packet body graphic without initializing the game's graphics engine.
+        public override void OnGraphicSet(ushort newGraphic) { }
     }
 }

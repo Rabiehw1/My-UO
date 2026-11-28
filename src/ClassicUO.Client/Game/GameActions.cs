@@ -1270,7 +1270,7 @@ internal static class GameActions
     /// When double-clicking (old packet mode), how long to wait for the bandage's target cursor before giving up
     /// on auto-targeting it. Nonpositive values use the default wait.
     /// </param>
-    /// <returns>False if no bandage was found.</returns>
+    /// <returns>True when the bandage request was sent.</returns>
     internal static bool UseBandageOnTarget(World world, uint target, int autoTargetTimeoutMs = 0)
     {
         Profile profile = ProfileManager.CurrentProfile;
@@ -1283,11 +1283,8 @@ internal static class GameActions
 
         if (Managers.Support.SupportAgentManager.UsesOmegaRangerRules(world))
         {
-            if (world.Player?.Serial == target)
-                return false;
-
-            if (world.Mobiles.Get(target) is { IsDead: true } dead
-                && (!dead.IsRenamable || dead.IsHuman || bandage.Amount < 5))
+            Mobile pet = world.Mobiles.Get(target);
+            if (!BandageManager.IsRangerBandagePet(pet) || (pet.IsDead && bandage.Amount < 5))
                 return false;
         }
 
