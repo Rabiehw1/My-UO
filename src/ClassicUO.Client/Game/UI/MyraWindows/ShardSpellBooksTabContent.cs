@@ -112,7 +112,34 @@ internal static class ShardSpellBooksTabContent
             TextColor = DesktopAssistantTheme.SecondaryText
         }, 0, 1);
 
-        var table = new MyraGrid { Id = "spell-table-magery", Visible = false };
+        var circles = new VerticalStackPanel { Padding = new Thickness(8, 0, 0, 0), Visible = false };
+        string[] circleNames = SpellsMagery.CircleNames;
+        int spellCount = SpellsMagery.MaxSpellCount;
+        for (int circle = 0; circle < circleNames.Length; circle++)
+        {
+            int firstId = circle * SPELLS_PER_CIRCLE + 1;
+            if (firstId > spellCount)
+                break;
+
+            int lastId = circle == circleNames.Length - 1 ? spellCount : Math.Min(firstId + SPELLS_PER_CIRCLE - 1, spellCount);
+            circles.Widgets.Add(BuildMageryCircle(circleNames[circle], circle + 1, firstId, lastId, interaction));
+        }
+
+        var section = new VerticalStackPanel { Border = DesktopAssistantTheme.Divider, BorderThickness = new Thickness(1) };
+        section.Widgets.Add(header);
+        section.Widgets.Add(circles);
+        return (section, disclosure, expanded =>
+        {
+            glyph.Text = expanded ? EXPANDED_GLYPH : COLLAPSED_GLYPH;
+            circles.Visible = expanded;
+        });
+    }
+
+    private static VerticalStackPanel BuildMageryCircle(string name, int circle, int firstId, int lastId,
+        AgentPageInteraction interaction)
+    {
+        var (header, disclosure, glyph) = BuildHeader(name, $"magery-circle-{circle}");
+        var table = new MyraGrid { Id = $"spell-table-magery-circle-{circle}", Visible = false };
         table.SetupWithHeaders(
             GridColumnInfo.Fill(TazLang.Get("shardspells_spell")),
             GridColumnInfo.Auto(TazLang.Get("shardspells_game_icon"), alignRight: true));
@@ -120,36 +147,24 @@ internal static class ShardSpellBooksTabContent
         table.BorderThickness = new Thickness(0);
         table.RowSpacing = 0;
 
-        string[] circles = SpellsMagery.CircleNames;
         int row = 1;
-        for (int id = 1; id <= SpellsMagery.MaxSpellCount; id++)
+        for (int id = firstId; id <= lastId; id++)
         {
             SpellDefinition spell = SpellsMagery.GetSpell(id);
-            if (spell.ID <= 0)
-                continue;
-
-            int circle = (id - 1) / SPELLS_PER_CIRCLE;
-            if ((id - 1) % SPELLS_PER_CIRCLE == 0 && circle < circles.Length)
-            {
-                table.AddWidget(new Panel { Background = DesktopAssistantTheme.Sidebar }, row, 0, colspan: 2);
-                table.AddWidget(new MyraLabel(circles[circle], MyraLabel.TextStyle.P)
-                {
-                    Margin = new Thickness(6, 3), TextColor = DesktopAssistantTheme.SecondaryText
-                }, row, 0, colspan: 2);
-                row++;
-            }
-
-            AddMageryRow(table, row++, spell, interaction);
+            if (spell.ID > 0)
+                AddMageryRow(table, row++, spell, interaction);
         }
 
-        var section = new VerticalStackPanel { Border = DesktopAssistantTheme.Divider, BorderThickness = new Thickness(1) };
+        disclosure.Click += (_, _) =>
+        {
+            table.Visible = !table.Visible;
+            glyph.Text = table.Visible ? EXPANDED_GLYPH : COLLAPSED_GLYPH;
+        };
+
+        var section = new VerticalStackPanel();
         section.Widgets.Add(header);
         section.Widgets.Add(table);
-        return (section, disclosure, expanded =>
-        {
-            glyph.Text = expanded ? EXPANDED_GLYPH : COLLAPSED_GLYPH;
-            table.Visible = expanded;
-        });
+        return section;
     }
 
     private static void AddMageryRow(MyraGrid table, int row, SpellDefinition spell, AgentPageInteraction interaction)
