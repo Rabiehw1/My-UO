@@ -119,6 +119,7 @@ public static class AutoLootAgentTabContent
                 header.AddWidget(title, 0, 0);
                 header.AddWidget(controls, 0, 1);
                 details.Spacing = 9;
+                details.Padding = new Thickness(0, details.Spacing, 0, 0);
                 details.Widgets.Add(header);
                 details.Widgets.Add(new Panel { Height = 1, Background = DesktopAssistantTheme.Divider });
 
