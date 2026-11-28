@@ -14,7 +14,7 @@ internal sealed class ConsumableCooldownMonitor
     private const uint ConfirmationWindowMs = 2500;
     private readonly Dictionary<uint, Attempt> _pending = new();
     private CoolDownBar? _potionBar;
-    private CoolDownBar? _fishBar;
+    private readonly Dictionary<ushort, CoolDownBar> _fishBars = new();
 
     internal void Begin(World world, Profile profile, uint serial)
     {
@@ -30,7 +30,7 @@ internal sealed class ConsumableCooldownMonitor
         Item? halfTamala = item.Serial == profile.HealingAssistantFullTamalaSerial
             ? world.Items.Get(profile.HealingAssistantHalfTamalaSerial) : null;
         (ushort, ushort)? halfAppearance = halfTamala == null ? null : (halfTamala.Graphic, halfTamala.Hue);
-        _pending.Add(serial, new Attempt(kind, Time.Ticks, item.Container, item.Graphic, item.Hue,
+        _pending.Add(serial, new Attempt(kind, Time.Ticks, item.Container, item.OriginalGraphic, (ushort)((item.OriginalHue ?? item.Hue) & 0x3FFF),
             Math.Max(1, (int)item.Amount), halfAppearance));
     }
 
@@ -47,7 +47,7 @@ internal sealed class ConsumableCooldownMonitor
             return;
         }
 
-        var appearance = (item.Graphic, item.Hue);
+        var appearance = (item.OriginalGraphic, (ushort)((item.OriginalHue ?? item.Hue) & 0x3FFF));
         bool sameAppearance = appearance == (attempt.Graphic, attempt.Hue);
         int amount = Math.Max(1, (int)item.Amount);
         if ((sameAppearance && amount < attempt.Amount)
@@ -85,8 +85,10 @@ internal sealed class ConsumableCooldownMonitor
     {
         _pending.Clear();
         _potionBar?.Dispose();
-        _fishBar?.Dispose();
-        _potionBar = _fishBar = null;
+        foreach (CoolDownBar bar in _fishBars.Values)
+            bar.Dispose();
+        _fishBars.Clear();
+        _potionBar = null;
     }
 
     private void Confirm(World world, uint serial, Attempt attempt)
@@ -98,7 +100,9 @@ internal sealed class ConsumableCooldownMonitor
             return;
 
         bool fish = attempt.Kind == ConsumableCooldownItems.Fish;
-        ref CoolDownBar? bar = ref (fish ? ref _fishBar : ref _potionBar);
+        bool separateFish = fish && Support.SupportAgentManager.UsesOmegaRangerRules(world);
+        ushort fishKey = separateFish ? attempt.Hue : ushort.MaxValue;
+        CoolDownBar? bar = fish ? _fishBars.GetValueOrDefault(fishKey) : _potionBar;
         if (bar is { IsDisposed: false } && bar.Remaining > TimeSpan.Zero)
             return;
 
@@ -110,10 +114,30 @@ internal sealed class ConsumableCooldownMonitor
 
         bar?.Dispose();
         bar = CoolDownBarManager.CreateCoolDownBar(world, duration,
-            TazLang.Get(fish ? "assistant_consumable_fish_bar" : "assistant_consumable_potion_bar"),
+            separateFish ? FishLabel(attempt.Hue) : TazLang.Get(fish ? "assistant_consumable_fish_bar" : "assistant_consumable_potion_bar"),
             fish ? (ushort)0x0075 : (ushort)0x0021, replace: false, icon: fish ? BraidedGoldIcon.Fish : BraidedGoldIcon.Potion);
-        bar?.Update(currentValue: remaining);
+        if (bar == null)
+            return;
+
+        if (fish)
+            _fishBars[fishKey] = bar;
+        else
+            _potionBar = bar;
+        bar.Update(currentValue: remaining);
     }
+
+    private static string FishLabel(ushort hue) => TazLang.Get(hue switch
+    {
+        0x0009 => "assistant_consumable_fish_heal",
+        0x03E9 => "assistant_consumable_fish_hide",
+        0x0488 => "assistant_consumable_fish_teleport",
+        0x0000 => "assistant_consumable_fish_bless",
+        0x0029 => "assistant_consumable_fish_agility",
+        0x003D => "assistant_consumable_fish_strength",
+        0x0033 => "assistant_consumable_fish_cunning",
+        0x005B => "assistant_consumable_fish_cure",
+        _ => "assistant_consumable_fish_bar"
+    });
 
     private static bool IsInBackpack(World world, Item item) =>
         world.Player?.Backpack is { } backpack && item.BackpackOrRootContainer == backpack.Serial;
@@ -130,7 +154,7 @@ internal sealed class ConsumableCooldownMonitor
         if (item.Serial == profile.HealingAssistantFullTamalaSerial || item.Serial == profile.HealingAssistantHalfTamalaSerial)
             return ConsumableCooldownItems.Tamala;
 
-        return (item.Graphic, item.Hue) switch
+        return (item.OriginalGraphic, (ushort)((item.OriginalHue ?? item.Hue) & 0x3FFF)) switch
         {
             (0x0DD6, 0x0009 or 0x03E9 or 0x0488 or 0x0000 or 0x0029 or 0x003D or 0x0033 or 0x005B) => ConsumableCooldownItems.Fish,
             (0x0F0C, 0x009B) => ConsumableCooldownItems.Tamala,

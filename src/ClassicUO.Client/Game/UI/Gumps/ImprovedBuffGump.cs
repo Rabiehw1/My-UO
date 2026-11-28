@@ -42,7 +42,7 @@ namespace ClassicUO.Game.UI.Gumps
 
         public void AddBuff(BuffIcon icon)
         {
-            if (icon == null || !IsPositiveBuff(icon.Type))
+            if (icon == null || !IsPositiveBuff(icon.Type) && !TryGetShardBuffArt(icon.Title, out _))
                 return;
 
             if (icon.Type == BuffIconType.Bless)
@@ -50,7 +50,7 @@ namespace ClassicUO.Game.UI.Gumps
 
             var bar = new CoolDownBar(World, TimeSpan.FromMilliseconds(icon.Timer - Time.Ticks),
                 (icon.Title ?? string.Empty).Replace("<br>", " "), ProfileManager.CurrentProfile.ImprovedBuffBarHue,
-                0, 0, icon.Graphic, icon.Type, true, IconArt(icon.Type), untimed: icon.Timer == uint.MaxValue);
+                0, 0, icon.Graphic, icon.Type, true, IconArt(icon.Type) ?? ShardBuffArt(icon.Title), untimed: icon.Timer == uint.MaxValue);
             bar.SetTooltip(icon.Text);
             AddCard(bar);
         }
@@ -82,6 +82,17 @@ namespace ClassicUO.Game.UI.Gumps
             BuffIconType.Cunning => BraidedGoldIcon.Cunning,
             _ => null
         };
+
+        internal static bool TryGetShardBuffArt(string title, out BraidedGoldIcon art)
+        {
+            art = BraidedGoldIcon.Protection;
+            return string.Equals(title?.Trim(), "Dragon Skin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(title?.Trim(), "Sanctuary", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(title?.Trim(), "Antidote", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static BraidedGoldIcon? ShardBuffArt(string title) =>
+            TryGetShardBuffArt(title, out var art) ? art : null;
 
         private static bool IsPositiveBuff(BuffIconType type) => type is
             BuffIconType.NightSight or BuffIconType.AchievePerfection or BuffIconType.DivineFury or

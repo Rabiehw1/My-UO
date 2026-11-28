@@ -25,14 +25,16 @@ internal static class BuffDebuff
                 ? (ushort)(ic - (BUFF_ICON_START_NEW - 125))
                 : (ushort)((ushort)ic - BUFF_ICON_START);
 
-        if (iconID < BuffTable.Table.Length)
+        bool knownIcon = iconID < BuffTable.Table.Length;
+        if (serial == world.Player.Serial)
         {
             BuffGump gump = UIManager.GetGump<BuffGump>();
             ushort count = p.ReadUInt16BE();
 
             if (count == 0)
             {
-                world.Player.RemoveBuff(ic);
+                if (knownIcon || world.Player.IsBuffIconExists(ic))
+                    world.Player.RemoveBuff(ic);
                 gump?.RequestUpdateContents();
             }
             else
@@ -95,7 +97,10 @@ internal static class BuffDebuff
 
                     string text = $"<left>{title}{description}{wtf}</left>";
                     bool alreadyExists = world.Player.IsBuffIconExists(ic);
-                    world.Player.AddBuff(ic, BuffTable.Table[iconID], timer, text, title);
+                    if (!knownIcon && !ImprovedBuffGump.TryGetShardBuffArt(title, out _))
+                        continue;
+
+                    world.Player.AddBuff(ic, knownIcon ? BuffTable.Table[iconID] : (ushort)0, timer, text, title);
 
                     if (!alreadyExists)
                         gump?.RequestUpdateContents();

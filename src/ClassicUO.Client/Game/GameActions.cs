@@ -1281,6 +1281,16 @@ internal static class GameActions
         if (bandage == null)
             return false;
 
+        if (Managers.Support.SupportAgentManager.UsesOmegaRangerRules(world))
+        {
+            if (world.Player?.Serial == target)
+                return false;
+
+            if (world.Mobiles.Get(target) is { IsDead: true } dead
+                && (!dead.IsRenamable || dead.IsHuman || bandage.Amount < 5))
+                return false;
+        }
+
         if (!UsesBandageTargetCursor(profile, Client.Game.UO.Version))
             Socket.Send_TargetSelectedObject(bandage.Serial, target);
         else

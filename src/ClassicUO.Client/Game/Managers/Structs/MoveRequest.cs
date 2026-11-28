@@ -104,8 +104,8 @@ public static class MoveRequestExtensions
 {
     public static MoveRequest? ToLootBag(this Item item) => MoveRequest.ToLootBag(item.Serial);
 
-    public static ObjectActionQueueItem ToObjectActionQueueItem(this MoveRequest moveRequest) =>
-        new(moveRequest.Execute)
+    public static ObjectActionQueueItem ToObjectActionQueueItem(this MoveRequest moveRequest, Action<ObjectActionQueueItem> afterInvoked = null) =>
+        new(moveRequest.Execute, afterInvoked)
         {
             Serial = moveRequest.Serial,
             TriggersGlobalCooldown = () => ObjectActionQueue.Instance.HasPendingMove

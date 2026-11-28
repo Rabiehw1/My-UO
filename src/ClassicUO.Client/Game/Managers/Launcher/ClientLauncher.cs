@@ -1,7 +1,9 @@
 #nullable enable
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -109,7 +111,7 @@ internal static class ClientLauncher
     /// <summary>Starts a client that logs straight into <paramref name="profile" />'s character.</summary>
     /// <param name="profile">Profile to play.</param>
     /// <returns>Null when started; otherwise why it couldn't start, ready to show.</returns>
-    public static string? Play(LauncherProfile profile)
+    public static string? Play(LauncherProfile profile, IReadOnlyCollection<string>? startingProfiles = null)
     {
         // Say what's missing here rather than open a game window that then asks for it.
         switch (FindMissingStep(profile))
@@ -130,6 +132,11 @@ internal static class ClientLauncher
 
             if (IsRunning(profile))
                 return TazLang.Get("launcher_already_running", [profile.Name]);
+
+            if (IsOmegaProfile(profile) && LauncherSave.Current.Profiles.Count(other =>
+                IsOmegaProfile(other) && string.Equals(other.ShardName.Trim(), profile.ShardName.Trim(), StringComparison.OrdinalIgnoreCase)
+                && (startingProfiles?.Contains(other.Id) == true || IsRunning(other))) >= 2)
+                return TazLang.Get("launcher_omega_session_limit");
 
             string settingsPath = WriteSettings(profile);
             ProcessStartInfo startInfo = ClientProcess.CreateStartInfo();
@@ -153,6 +160,14 @@ internal static class ClientLauncher
             return TazLang.Get("launcher_error_start", [profile.Name, e.Message]);
         }
     }
+
+    private static bool IsOmegaProfile(LauncherProfile profile) =>
+        string.Equals(profile.Address.Trim(), "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase)
+        && IsOmegaShard(profile.ShardName);
+
+    internal static bool IsOmegaShard(string? name) =>
+        string.Equals(name?.Trim(), "Zuluhotel Omega", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(name?.Trim(), "Zuluhotel Omega Beta", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The first setup step <paramref name="profile" /> still needs.</summary>
     /// <param name="profile">Profile to check.</param>

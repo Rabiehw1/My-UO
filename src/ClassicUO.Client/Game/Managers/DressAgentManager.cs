@@ -310,6 +310,11 @@ namespace ClassicUO.Game.Managers
             if (World.Instance == null || World.Instance.Player == null)
                 return;
 
+            World world = World.Instance;
+            PlayerMobile player = world.Player;
+            if (config.Items.Any(item => item != null && world.Items.Get(item.Serial) is not { IsDestroyed: false }))
+                GameActions.Print(world, TazLang.Get("dressagent_missing_item"), Constants.HUE_WARN);
+
             if (config.UseKREquipPacket)
             {
                 // Then collect items to equip
@@ -335,7 +340,11 @@ namespace ClassicUO.Game.Managers
                     AsyncNetClient.Socket.Send_EquipMacroKR(itemsToEquip.ToArray().AsSpan());
 
                     // Shards that ignore the KR packet equip nothing: dress the normal way for whatever isn't on yet.
-                    Task.Delay(KR_FALLBACK_MS).ContinueWith(_ => MainThreadQueue.InvokeOnMainThread(() => DressNormally(config)));
+                    Task.Delay(KR_FALLBACK_MS).ContinueWith(_ => MainThreadQueue.InvokeOnMainThread(() =>
+                    {
+                        if (ReferenceEquals(World.Instance?.Player, player) && !player.IsDead)
+                            DressNormally(config);
+                    }));
                 }
             }
             else
@@ -369,8 +378,27 @@ namespace ClassicUO.Game.Managers
             }
 
             UnequipLayers(world, layersToUnequip, replacements, config);
+            PlayerMobile player = world.Player;
             foreach (var (serial, layer) in replacements)
-                ObjectActionQueue.Instance.Enqueue(ObjectActionQueueItem.EquipItem(serial, layer), ActionPriority.EquipItem);
+            {
+                if (MoveRequest.EquipItem(serial, layer) is not { } move)
+                    continue;
+
+                string name = world.Items.Get(serial).GetNormalizedName(false);
+                ObjectActionQueue.Instance.Enqueue(move.ToObjectActionQueueItem(action =>
+                {
+                    if (action.Canceled)
+                        return;
+
+                    int wait = Math.Max(KR_FALLBACK_MS, 2 * (int)AsyncNetClient.Socket.Statistics.Ping);
+                    Task.Delay(wait).ContinueWith(_ => MainThreadQueue.InvokeOnMainThread(() =>
+                    {
+                        if (ReferenceEquals(World.Instance?.Player, player) && !player.IsDead
+                            && world.Items.Get(serial)?.Container != player.Serial)
+                            GameActions.Print(world, TazLang.Get("dressagent_equip_unconfirmed", [name]), Constants.HUE_WARN);
+                    }));
+                }), ActionPriority.EquipItem);
+            }
         }
 
         private static bool IsAvailableReplacement(World world, uint serial) =>

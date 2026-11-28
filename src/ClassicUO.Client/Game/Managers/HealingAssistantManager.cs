@@ -27,6 +27,11 @@ internal sealed class HealingAssistantManager
     private bool _waitingForSpellBook;
     public long NextActionTime { get; private set; }
 
+    private bool _lastActionWasFish;
+
+    internal bool IsBandageActionReady(long now, bool allowAfterFish) =>
+        now >= NextActionTime || (allowAfterFish && _lastActionWasFish);
+
     internal bool IsWaitingForSpellCursor =>
         IsWaitingForSentSpellCursor(Time.Ticks)
         || (_waitingForSpellBook && ShardSpellCaster.Instance.IsCasting);
@@ -95,6 +100,7 @@ internal sealed class HealingAssistantManager
             AsyncNetClient.Socket.Send_DoubleClick(serial, fromHealingAssistant: true);
             Log.Debug($"Healing Assistant sent double-click for item 0x{serial:X8}.");
             NextActionTime = now + Math.Max(1, GlobalActionCooldown.CooldownDuration);
+            _lastActionWasFish = serial == profile.HealingAssistantMagicFishSerial;
             GlobalActionCooldown.BeginCooldown();
             return true;
         }
@@ -122,6 +128,7 @@ internal sealed class HealingAssistantManager
 
         _spellTargetDeadline = 0;
         target.Target(player.Serial, preserveAutoTarget: true);
+        _lastActionWasFish = false;
         NextActionTime = now + Math.Max(1, GlobalActionCooldown.CooldownDuration);
         return true;
     }

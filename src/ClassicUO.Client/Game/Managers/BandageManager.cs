@@ -370,7 +370,7 @@ namespace ClassicUO.Game.Managers
             if (!isPlayer && !isFriend && !isAlly && !isPet)
                 return false;
 
-            if (isPlayer && DisableSelfHeal)
+            if (isPlayer && (DisableSelfHeal || IsRanger))
                 return false;
 
             if (mobile.HitsMax <= 0)
@@ -398,7 +398,7 @@ namespace ClassicUO.Game.Managers
                 return false;
 
             // Check if self-healing is disabled
-            if (isPlayer && DisableSelfHeal)
+            if (isPlayer && (DisableSelfHeal || IsRanger))
                 return false;
 
             // No healing beyond the configured bandage distance
@@ -428,11 +428,13 @@ namespace ClassicUO.Game.Managers
         /// Whether a bandage may be sent right now: the previous one has run its course, no bandaging buff is
         /// showing (buff mode), and the player isn't dragging an item, which a double-click would disturb.
         /// </summary>
-        private bool IsReadyToBandage() =>
+        private static bool IsRanger => Support.SupportAgentManager.UsesOmegaRangerRules(World.Instance);
+
+        private bool IsReadyToBandage(bool allowAfterFish = false) =>
             Time.Ticks >= _nextBandageTime
             && CanStartHeal(World.Instance)
             && !_healing.IsWaitingForSpellCursor
-            && Time.Ticks >= _healing.NextActionTime
+            && _healing.IsBandageActionReady(Time.Ticks, allowAfterFish)
             && !(CheckForBuff && IsBandagingBuffActive)
             && !Client.Game.UO.GameCursor.ItemHold.Enabled;
 
@@ -445,7 +447,7 @@ namespace ClassicUO.Game.Managers
             if (mobile == null) return;
 
             // Leave any explicit auto-target waiting for its own cursor.
-            if (IsReadyToBandage() && !TargetManager.NextAutoTarget.IsSet)
+            if (IsReadyToBandage(IsRanger && mobile != World.Instance.Player) && !TargetManager.NextAutoTarget.IsSet)
             {
                 // A heal is being attempted, so refresh the retry deadline for this mobile.
                 _retryDeadlines[mobile.Serial] = Time.Ticks + MAX_RETRY_DURATION_MS;
@@ -459,12 +461,15 @@ namespace ClassicUO.Game.Managers
         /// <summary>Uses a bandage (or the self command) on <paramref name="mobile" /> and starts the bandage timer.</summary>
         /// <returns>True if something was sent; false when no bandage was found.</returns>
         internal bool TryTrainingBandage(Mobile mobile) =>
-            !IsBandaging && IsReadyToBandage() && SendBandage(mobile);
+            !IsBandaging && IsReadyToBandage(IsRanger && mobile != World.Instance.Player) && SendBandage(mobile);
 
         private bool SendBandage(Mobile mobile)
         {
             World world = World.Instance;
             bool isPlayer = mobile == world.Player;
+            if (isPlayer && IsRanger)
+                return false;
+
             bool useSelfCommand = isPlayer && UseSelfCommand && !string.IsNullOrWhiteSpace(SelfCommand);
             bool expectsTarget = useSelfCommand
                 ? SelfCommandExpectTarget

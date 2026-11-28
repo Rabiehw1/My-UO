@@ -40,6 +40,10 @@ internal sealed class SupportAgentManager : IDisposable
     /// <summary>Settings of the logged-in character, loaded on first use.</summary>
     public SupportAgentSave Settings => _settings ??= LoadSettings();
 
+    internal static bool UsesOmegaRangerRules(World? world) =>
+        Launcher.ClientLauncher.IsOmegaShard(world?.ServerName)
+        && Instance.Settings.Class == SupportClass.Ranger;
+
     #endregion
 
     #region Private members

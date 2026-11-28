@@ -144,7 +144,7 @@ internal sealed class LauncherBar : MyraGrid
 
     private void PlayAll()
     {
-        int started = 0;
+        var started = new System.Collections.Generic.HashSet<string>();
         string? lastError = null;
 
         foreach (LauncherProfile profile in LauncherSave.Current.Profiles)
@@ -152,16 +152,16 @@ internal sealed class LauncherBar : MyraGrid
             if (!profile.IncludeInPlayAll || ClientLauncher.IsRunning(profile))
                 continue;
 
-            string? error = ClientLauncher.Play(profile);
+            string? error = ClientLauncher.Play(profile, started);
             if (error == null)
-                started++;
+                started.Add(profile.Id);
             else
                 lastError = error;
         }
 
-        _message.Text = lastError ?? TazLang.Get("launcher_started_count", [started.ToString()]);
+        _message.Text = lastError ?? TazLang.Get("launcher_started_count", [started.Count.ToString()]);
 
-        if (started > 0)
+        if (started.Count > 0)
             CloseLauncherIfDone();
     }
 
