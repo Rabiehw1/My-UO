@@ -7,6 +7,7 @@ using ClassicUO.Game.Managers.Hotkeys;
 using ClassicUO.Game.UI.MyraWindows.Theme;
 using ClassicUO.Game.UI.MyraWindows.Widgets.Assistant.ItemLists;
 using ClassicUO.Utility;
+using Microsoft.Xna.Framework;
 using Myra.Graphics2D.UI;
 using Myra.Graphics2D;
 
@@ -35,7 +36,7 @@ public static class AutoLootAgentTabContent
         if (interaction.IsDesktop)
             return presets;
 
-        var (corpse, skinning) = BuildCorpseOptions(profile, interaction);
+        var (corpse, skinning) = BuildCorpseOptions(profile, interaction, null);
         var root = new VerticalStackPanel { Spacing = 8 };
         root.Widgets.Add(presets);
         root.Widgets.Add(corpse);
@@ -125,23 +126,19 @@ public static class AutoLootAgentTabContent
                 string none = TazLang.Get("autoloot_no_list");
                 var main = SharedItemListPicker.CreateSelector(library, preset.MainItemListId, none, true, SetMainList).Picker;
                 var ignore = SharedItemListPicker.CreateSelector(library, preset.IgnoreItemListId, none, true, SetIgnoreList).Picker;
-                main.MinWidth = ignore.MinWidth = 170;
-                main.MaxWidth = ignore.MaxWidth = 205;
-                var listFields = SplitFields(
-                    new DesktopAssistantForm.Field(TazLang.Get("autoloot_main_list"), main),
-                    new DesktopAssistantForm.Field(TazLang.Get("autoloot_ignore_list"), ignore));
-                main.HorizontalAlignment = ignore.HorizontalAlignment = HorizontalAlignment.Stretch;
+                var form = new AlignedForm();
                 var manage = DesktopAssistantForm.Button(TazLang.Get("autoloot_manage_lists"), interaction.OpenItemLists);
-                var rules = DesktopAssistantTheme.Group(TazLang.Get("autoloot_loot_rules"),
-                    listFields, lootHumans, DesktopAssistantForm.Actions(manage));
+                details.Widgets.Add(DesktopAssistantTheme.Group(TazLang.Get("autoloot_loot_rules"),
+                    form.Field(TazLang.Get("autoloot_main_list"), main, DesktopAssistantForm.Actions(manage), stretch: true),
+                    form.Field(TazLang.Get("autoloot_ignore_list"), ignore, stretch: true), lootHumans));
 
                 bagActions.Widgets.Insert(0, setBag);
-                var destination = DesktopAssistantTheme.Group(TazLang.Get("autoloot_loot_destination"),
-                    SplitFields(new DesktopAssistantForm.Field(TazLang.Get("autoloot_grab_bag"), bagValue)), bagActions);
+                details.Widgets.Add(DesktopAssistantTheme.Group(TazLang.Get("autoloot_loot_destination"),
+                    form.Field(TazLang.Get("autoloot_grab_bag"), bagValue, bagActions)));
 
-                var (corpseHandling, autoSkinning) = BuildCorpseOptions(profile, interaction);
-                details.Widgets.Add(new DesktopAssistantForm.SectionPair(
-                    SettingsColumn(rules, destination), SettingsColumn(corpseHandling, autoSkinning)));
+                var (corpseHandling, autoSkinning) = BuildCorpseOptions(profile, interaction, form);
+                details.Widgets.Add(corpseHandling);
+                details.Widgets.Add(autoSkinning);
             }
             else
             {
@@ -182,23 +179,8 @@ public static class AutoLootAgentTabContent
         }
     }
 
-    private static VerticalStackPanel SettingsColumn(Widget top, Widget bottom)
-    {
-        var column = new VerticalStackPanel { Spacing = 9 };
-        column.Widgets.Add(top);
-        column.Widgets.Add(bottom);
-        return column;
-    }
-
-    private static MyraGrid SplitFields(params DesktopAssistantForm.Field[] fields)
-    {
-        var form = DesktopAssistantForm.Fields(fields);
-        form.ColumnsProportions[0].Type = ProportionType.Part;
-        form.ColumnsProportions[1].Type = ProportionType.Part;
-        return form;
-    }
-
-    private static (Widget Corpse, Widget Skinning) BuildCorpseOptions(Profile profile, AgentPageInteraction interaction)
+    private static (Widget Corpse, Widget Skinning) BuildCorpseOptions(Profile profile, AgentPageInteraction interaction,
+        AlignedForm? form)
     {
         var showProgress = MyraCheckButton.CreateWithCallback(
             profile.EnableAutoLootProgressBar,
@@ -291,17 +273,16 @@ public static class AutoLootAgentTabContent
         });
 
         string skinningTitle = TazLang.Get("autoskinning_title");
-        if (interaction.IsDesktop)
+        if (form != null)
         {
             var corpse = DesktopAssistantTheme.Group(TazLang.Get("autoloot_corpse_handling"),
-                new DesktopAssistantForm.SectionPair(showProgress, hueCorpse),
-                SplitFields(new DesktopAssistantForm.Field(retryLabel, retrySpinner)), disableRetry);
+                form.Checks(showProgress, hueCorpse),
+                form.Field(retryLabel, retrySpinner, disableRetry));
             var skinning = DesktopAssistantTheme.Group(skinningTitle,
-                new DesktopAssistantForm.SectionPair(enableSkinning, skinHumans),
-                SplitFields(new DesktopAssistantForm.Field(skinGraphicsLabel, skinGraphicsBox)),
-                DesktopAssistantForm.Actions(targetKnife),
-                SplitFields(new DesktopAssistantForm.Field(TazLang.Get("autoskinning_bag_label"), carvedBagLabel)),
-                DesktopAssistantForm.Actions(setCarvedBag, clearCarvedBag));
+                form.Checks(enableSkinning, skinHumans),
+                form.Field(skinGraphicsLabel, skinGraphicsBox, DesktopAssistantForm.Actions(targetKnife)),
+                form.Field(TazLang.Get("autoskinning_bag_label"), carvedBagLabel,
+                    DesktopAssistantForm.Actions(setCarvedBag, clearCarvedBag)));
             return (corpse, skinning);
         }
 
@@ -340,6 +321,98 @@ public static class AutoLootAgentTabContent
         });
         row.Widgets.Add(control);
         return row;
+    }
+
+    private sealed class AlignedForm
+    {
+        private const int ColumnSpacing = 8;
+        private const int RowSpacing = 4;
+        private const int ValueWidth = 170;
+        private static readonly Point NaturalSize = new(int.MaxValue / 2, int.MaxValue / 2);
+        private int _labelWidth;
+        private int _actionWidth;
+
+        internal Widget Field(string text, Widget value, Widget? actions = null, bool stretch = false)
+        {
+            var label = new MyraLabel(text, MyraLabel.TextStyle.P) { Tooltip = value.Tooltip, Wrap = true };
+            label.VerticalAlignment = value.VerticalAlignment = VerticalAlignment.Center;
+            value.HorizontalAlignment = stretch ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+            return AddRow(label, value, actions);
+        }
+
+        internal Widget Checks(MyraCheckButton first, MyraCheckButton second) => AddRow(first, second, checkRow: true);
+
+        private FormRow AddRow(Widget label, Widget value, Widget? actions = null, bool checkRow = false)
+        {
+            _labelWidth = Math.Max(_labelWidth, label.Measure(NaturalSize).X);
+            if (actions != null)
+                _actionWidth = Math.Max(_actionWidth, actions.Measure(NaturalSize).X);
+
+            return new FormRow(this, label, value, actions, checkRow);
+        }
+
+        private sealed class FormRow : Container
+        {
+            private readonly AlignedForm _form;
+            private readonly Widget _label;
+            private readonly Widget _value;
+            private readonly Widget? _actions;
+            private readonly bool _checkRow;
+
+            internal FormRow(AlignedForm form, Widget label, Widget value, Widget? actions, bool checkRow)
+            {
+                _form = form;
+                _label = label;
+                _value = value;
+                _actions = actions;
+                _checkRow = checkRow;
+                Widgets.Add(label);
+                Widgets.Add(value);
+                if (actions != null)
+                    Widgets.Add(actions);
+            }
+
+            protected override Point InternalMeasure(Point availableSize) =>
+                new(availableSize.X, MeasureRow(availableSize).Height);
+
+            protected override void InternalArrange()
+            {
+                Rectangle bounds = ActualBounds;
+                RowLayout row = MeasureRow(new Point(bounds.Width, bounds.Height));
+                _label.Arrange(new Rectangle(bounds.X, bounds.Y, row.LabelWidth, row.FieldHeight));
+                _value.Arrange(new Rectangle(bounds.X + row.LabelWidth + ColumnSpacing, bounds.Y, row.ValueWidth, row.FieldHeight));
+                _actions?.Arrange(new Rectangle(bounds.X + row.ActionX, bounds.Y + row.ActionY,
+                    Math.Max(0, bounds.Width - row.ActionX), row.ActionY == 0 ? row.Height : row.Height - row.ActionY));
+            }
+
+            private RowLayout MeasureRow(Point size)
+            {
+                int labelWidth = Math.Min(_form._labelWidth, Math.Max(0, size.X - ColumnSpacing) / 2);
+                int valueX = labelWidth + ColumnSpacing;
+                int valueSpace = Math.Max(0, size.X - valueX);
+                int valueWidth = _checkRow ? valueSpace : Math.Min(ValueWidth, valueSpace);
+                int fieldHeight = Math.Max(_label.Measure(new Point(labelWidth, size.Y)).Y,
+                    _value.Measure(new Point(valueWidth, size.Y)).Y);
+                if (_actions == null)
+                    return new RowLayout(labelWidth, valueWidth, fieldHeight, 0, 0, fieldHeight);
+
+                int actionX = valueX + valueWidth + ColumnSpacing;
+                if (size.X - actionX >= _form._actionWidth)
+                {
+                    int height = Math.Max(fieldHeight, _actions.Measure(new Point(size.X - actionX, size.Y)).Y);
+                    return new RowLayout(labelWidth, valueWidth, height, actionX, 0, height);
+                }
+
+                Point stackedActions = _actions.Measure(new Point(valueSpace, size.Y));
+                int stackedX = stackedActions.X <= valueSpace ? valueX : 0;
+                int actionY = fieldHeight + RowSpacing;
+                int stackedHeight = stackedX == 0 ? _actions.Measure(size).Y : stackedActions.Y;
+                return new RowLayout(labelWidth, valueWidth, fieldHeight, stackedX, actionY, actionY + stackedHeight);
+            }
+
+            private readonly record struct RowLayout(int LabelWidth, int ValueWidth, int FieldHeight, int ActionX,
+                int ActionY, int Height);
+        }
     }
 
     private static string AppendSkinningGraphic(string current, ushort graphic)
