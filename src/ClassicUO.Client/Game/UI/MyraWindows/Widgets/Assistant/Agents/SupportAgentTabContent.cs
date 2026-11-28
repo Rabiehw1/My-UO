@@ -4,6 +4,7 @@ using System;
 using ClassicUO.Configuration;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
+using ClassicUO.Game.Managers.Launcher;
 using ClassicUO.Game.Managers.ShardSpells;
 using ClassicUO.Game.Managers.Support;
 using ClassicUO.Game.UI.MyraWindows.Theme;
@@ -155,6 +156,16 @@ internal static class SupportAgentTabContent
         var setup = Row();
         setup.Widgets.Add(Label(TazLang.Get("supportagent_class")));
         setup.Widgets.Add(classCombo);
+        if (ClientLauncher.IsOmegaShard(World.Instance?.ServerName))
+        {
+            var classInfo = Button(interaction, TazLang.Get("supportagent_class_info"), () => RunClassCommand(".classinfo"));
+            classInfo.Tooltip = TazLang.Get("supportagent_class_info_tooltip");
+            setup.Widgets.Add(classInfo);
+            var showClass = Button(interaction, TazLang.Get("supportagent_show_class"), () => RunClassCommand(".showclasse"));
+            showClass.Tooltip = TazLang.Get("supportagent_show_class_tooltip");
+            setup.Widgets.Add(showClass);
+        }
+
         setup.Widgets.Add(leaderLabel);
         var setLeader = Button(interaction, TazLang.Get("supportagent_setleader"), () =>
             interaction.SelectTarget(target =>
@@ -178,6 +189,12 @@ internal static class SupportAgentTabContent
         }));
         setup.Widgets.Add(status);
         return new VisualContainer(new VisualContainerProps(), setup);
+
+        void RunClassCommand(string command)
+        {
+            if (World.Instance is { InGame: true } world && ClientLauncher.IsOmegaShard(world.ServerName))
+                interaction.RunInGame(() => GameActions.Say(command));
+        }
     }
 
     private static Widget BuildHealingSection(SupportAgentSave settings)
