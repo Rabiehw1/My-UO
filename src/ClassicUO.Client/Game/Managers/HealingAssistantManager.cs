@@ -85,8 +85,17 @@ internal sealed class HealingAssistantManager
 
                 _waitingForSpellBook = false;
                 _lastSpellUse = Time.Ticks;
-                if (profile.EnableHealingAssistant)
+                if (!profile.EnableHealingAssistant)
+                    return;
+
+                // The Holy Book aura and Song of Life act on the party around the caster.
+                if (method == HealingMethod.NaturesTouch)
                     WaitForSpellCursor(Time.Ticks);
+                else
+                {
+                    _lastActionWasFish = false;
+                    NextActionTime = Time.Ticks + Math.Max(1, GlobalActionCooldown.CooldownDuration);
+                }
             });
             return _waitingForSpellBook;
         }

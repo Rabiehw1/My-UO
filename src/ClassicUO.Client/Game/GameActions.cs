@@ -1284,10 +1284,50 @@ internal static class GameActions
         if (Managers.Support.SupportAgentManager.UsesOmegaRangerRules(world))
         {
             Mobile pet = world.Mobiles.Get(target);
-            if (!BandageManager.IsRangerBandagePet(pet) || (pet.IsDead && bandage.Amount < 5))
+            if (!BandageManager.IsRangerBandagePet(pet) || pet.IsDead)
                 return false;
         }
 
+        SendBandageUse(world, profile, bandage, target, autoTargetTimeoutMs);
+        return true;
+    }
+
+    internal static void ResurrectRangerPet(World world, uint corpseSerial)
+    {
+        const int resurrectionBandages = 5;
+        if (world.Player is not { IsDead: false } player || !world.InGame
+            || !Managers.Support.SupportAgentManager.UsesOmegaRangerRules(world))
+            return;
+
+        if (world.Items.Get(corpseSerial) is not { IsCorpse: true, IsHumanCorpse: false, OnGround: true, IsDestroyed: false })
+        {
+            Print(world, TazLang.Get("supportagent_pet_resurrect_invalid"));
+            return;
+        }
+
+        if (BandageManager.Instance.IsBandaging || world.TargetManager.IsTargeting
+            || TargetManager.NextAutoTarget.IsSet || BandageManager.Instance.IsWaitingForHealingSpellCursor
+            || AutoSkinningManager.Instance.IsWaitingForCursor || Client.Game.UO.GameCursor.ItemHold.Enabled)
+        {
+            Print(world, TazLang.Get("supportagent_pet_resurrect_busy"));
+            return;
+        }
+
+        Profile profile = ProfileManager.CurrentProfile;
+        ushort graphic = profile?.BandageAgentGraphic ?? 0x0E21;
+        Item bandage = player.FindItemByGraphic(graphic) ?? player.FindBandage(graphic);
+        if (bandage == null || bandage.Amount < resurrectionBandages)
+        {
+            Print(world, TazLang.Get("supportagent_pet_resurrect_bandages"));
+            return;
+        }
+
+        SendBandageUse(world, profile, bandage, corpseSerial, 0);
+        GlobalActionCooldown.BeginCooldown();
+    }
+
+    private static void SendBandageUse(World world, Profile profile, Item bandage, uint target, int autoTargetTimeoutMs)
+    {
         if (!UsesBandageTargetCursor(profile, Client.Game.UO.Version))
             Socket.Send_TargetSelectedObject(bandage.Serial, target);
         else
@@ -1304,8 +1344,6 @@ internal static class GameActions
             // Sent straight away: bandages must not wait in the manual item-use queue.
             DoubleClick(world, bandage.Serial, ignoreQueue: true);
         }
-
-        return true;
     }
 
     internal static bool UsesBandageTargetCursor(Profile profile, ClientVersion version) =>

@@ -170,7 +170,8 @@ public sealed class SupportAgentSaveTests
     [Theory]
     [InlineData(SupportClass.MysticArcher, ShardSpellBook.Earth, "Nature's Touch", SupportTargetMode.Patient)]
     [InlineData(SupportClass.BladeSinger, ShardSpellBook.Songs, "Song of Life", SupportTargetMode.None)]
-    [InlineData(SupportClass.Paladin, ShardSpellBook.Holy, "Angelic Aura", SupportTargetMode.Patient)]
+    [InlineData(SupportClass.Paladin, ShardSpellBook.Holy, "Angelic Aura", SupportTargetMode.None)]
+    [InlineData(SupportClass.Mage, ShardSpellBook.Holy, "Angelic Aura", SupportTargetMode.None)]
     public void BookPreset_MatchesCatalogAndTargetMode(
         SupportClass supportClass, ShardSpellBook book, string spellName, SupportTargetMode target)
     {
@@ -180,6 +181,27 @@ public sealed class SupportAgentSaveTests
         ability.ShardBook.Should().Be(book);
         ability.Target.Should().Be(target);
         ShardSpellCatalog.GetSpell(book, ability.SpellId)?.Name.Should().Be(spellName);
+    }
+
+    [Fact]
+    public void AddNewPresetAbilities_FixesSavedCastTargetsAndKeepsSettings()
+    {
+        var save = new SupportAgentSave { PresetVersion = SupportClassPresets.PRESET_VERSION };
+        var mage = save.GetClassSettings(SupportClass.Mage);
+        var antidote = mage.Abilities.Single(ability => ability.Id == "mage.antidote");
+        var aura = mage.Abilities.Single(ability => ability.Id == "mage.angelicaura");
+        antidote.Target.Should().Be(SupportTargetMode.Patient);
+        antidote.Target = SupportTargetMode.None;
+        aura.Target = SupportTargetMode.Patient;
+        aura.Enabled = false;
+        aura.RecoveryMs = 1300;
+
+        save.AddNewPresetAbilities();
+
+        antidote.Target.Should().Be(SupportTargetMode.Patient);
+        aura.Target.Should().Be(SupportTargetMode.None);
+        aura.Enabled.Should().BeFalse();
+        aura.RecoveryMs.Should().Be(1300);
     }
 
     [Fact]

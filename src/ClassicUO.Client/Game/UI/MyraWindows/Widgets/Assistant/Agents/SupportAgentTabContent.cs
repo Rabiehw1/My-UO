@@ -3,6 +3,7 @@
 using System;
 using ClassicUO.Configuration;
 using ClassicUO.Game.GameObjects;
+using ClassicUO.Game.Managers;
 using ClassicUO.Game.Managers.ShardSpells;
 using ClassicUO.Game.Managers.Support;
 using ClassicUO.Game.UI.MyraWindows.Theme;
@@ -210,6 +211,21 @@ internal static class SupportAgentTabContent
         var selection = Row();
         selection.Widgets.Add(status);
         selection.Widgets.Add(choose);
+        if (SupportAgentManager.UsesOmegaRangerRules(World.Instance))
+        {
+            selection.Widgets.Add(Button(interaction, TazLang.Get("supportagent_pet_resurrect"), () =>
+                interaction.SelectTarget(target =>
+                {
+                    if (target is Item corpse)
+                    {
+                        World world = corpse.World;
+                        MainThreadQueue.EnqueueAction(() => GameActions.ResurrectRangerPet(world, corpse.Serial));
+                    }
+                    else
+                        GameActions.Print(TazLang.Get("supportagent_pet_resurrect_invalid"));
+                })));
+        }
+
         return new VisualContainer(new VisualContainerProps { LabelText = TazLang.Get("supportagent_pet_commands") },
             MyraCheckButton.CreateWithCallback(settings.RangerPetEnabled, value =>
             {

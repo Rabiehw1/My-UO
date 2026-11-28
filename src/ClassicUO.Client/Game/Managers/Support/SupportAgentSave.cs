@@ -298,6 +298,9 @@ public sealed class SupportAgentSave : JsonSave<SupportAgentSave>, INotifyProper
                 continue;
             }
 
+            foreach (SupportAbility ability in settings.Abilities)
+                ability.Target = SupportClassPresets.EffectiveTarget(ability);
+
             foreach (SupportAbility preset in SupportClassPresets.Create(settings.Class))
             {
                 if (!settings.Abilities.Exists(ability => ability.Id == preset.Id))

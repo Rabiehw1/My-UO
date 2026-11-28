@@ -41,6 +41,18 @@ internal static class SupportClassPresets
 
     #region Public methods
 
+    internal static bool IsAngelicAura(SupportAbility ability) =>
+        ability.Action == SupportActionType.CastShardSpell
+        && ability.ShardBook == ShardSpellBook.Holy && ability.SpellId == ANGELIC_AURA_INDEX;
+
+    internal static SupportTargetMode EffectiveTarget(SupportAbility ability) => ability switch
+    {
+        _ when IsAngelicAura(ability) => SupportTargetMode.None,
+        { Action: SupportActionType.CastShardSpell, ShardBook: ShardSpellBook.Earth,
+            SpellId: ANTIDOTE_INDEX, Target: SupportTargetMode.None } => SupportTargetMode.Patient,
+        _ => ability.Target
+    };
+
     public static bool CanAttack(SupportClass supportClass) => supportClass != SupportClass.Bard;
 
     public static bool CanUseRole(SupportClass supportClass, SupportRole role) => supportClass switch
@@ -135,7 +147,7 @@ internal static class SupportClassPresets
             Name = "Antidote (Earth Book)",
             Role = SupportRole.Cure,
             Action = SupportActionType.CastShardSpell,
-            Target = SupportTargetMode.None,
+            Target = SupportTargetMode.Patient,
             ShardBook = ShardSpellBook.Earth,
             SpellId = ANTIDOTE_INDEX,
             CastTimeMs = 2000,
@@ -160,7 +172,7 @@ internal static class SupportClassPresets
             Name = "Angelic Aura (Holy Book)",
             Role = SupportRole.Heal,
             Action = SupportActionType.CastShardSpell,
-            Target = SupportTargetMode.Patient,
+            Target = SupportTargetMode.None,
             ShardBook = ShardSpellBook.Holy,
             SpellId = ANGELIC_AURA_INDEX,
             CastTimeMs = 2000,
@@ -183,7 +195,7 @@ internal static class SupportClassPresets
 
     private static List<SupportAbility> CreatePaladin() =>
     [
-        BookHeal("paladin.angelicaura", "Angelic Aura", ShardSpellBook.Holy, ANGELIC_AURA_INDEX, SupportTargetMode.Patient, 2000, 750)
+        BookHeal("paladin.angelicaura", "Angelic Aura", ShardSpellBook.Holy, ANGELIC_AURA_INDEX, SupportTargetMode.None, 2000, 750)
     ];
 
     private static SupportAbility MagerySpell(string id, string name, int spellId, SupportRole role, int castTimeMs) => new()

@@ -555,7 +555,14 @@ internal sealed class SupportAgentManager : IDisposable
         out uint target
     )
     {
-        Mobile? mobile = ability.Target switch
+        SupportTargetMode targetMode = SupportClassPresets.EffectiveTarget(ability);
+        if (SupportClassPresets.IsAngelicAura(ability))
+        {
+            target = 0;
+            return patient == null || patient == player || player.World.Party.Contains(patient.Serial);
+        }
+
+        Mobile? mobile = targetMode switch
         {
             SupportTargetMode.Self => player,
             SupportTargetMode.Leader => leader,
@@ -565,12 +572,7 @@ internal sealed class SupportAgentManager : IDisposable
 
         target = mobile?.Serial ?? 0;
 
-        if (ability.Role == SupportRole.Cure && ability.Target == SupportTargetMode.None
-            && ability.Action == SupportActionType.CastShardSpell && ability.ShardBook == ShardSpellBook.Earth
-            && ability.SpellId == 0 && patient != player)
-            return false;
-
-        if (ability.Target == SupportTargetMode.None)
+        if (targetMode == SupportTargetMode.None)
             return true;
 
         if (mobile == null || mobile.IsDead || mobile.IsDestroyed)
@@ -826,7 +828,7 @@ internal sealed class SupportAgentManager : IDisposable
 
         switch (ability.Role)
         {
-            case SupportRole.Heal when ability.Target == SupportTargetMode.None:
+            case SupportRole.Heal when SupportClassPresets.EffectiveTarget(ability) == SupportTargetMode.None:
                 _status.Show(TazLang.Get("supportagent_status_areaheal", [ability.DisplayName, name, health.ToString()]), SupportStatus.HUE_GOOD);
                 break;
             case SupportRole.Heal:
