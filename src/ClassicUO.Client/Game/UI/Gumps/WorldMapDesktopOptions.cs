@@ -139,10 +139,7 @@ public partial class WorldMapGump
         {
             marker.X = hovered.X;
             marker.Y = hovered.Y;
-            marker.Name = string.IsNullOrEmpty(hovered.Details) || hovered.Name.Equals(hovered.Details, StringComparison.Ordinal)
-                ? hovered.Name : $"{hovered.Name} · {hovered.Details}";
-            if (hovered.LastSeen is { } lastSeen)
-                marker.Name += TazLang.Get("detached_map_last_seen", [lastSeen.ToLocalTime().ToString("g")]);
+            marker.Name = sightings.HoverLabel(hovered);
             DrawMarkerString(batcher, marker, x, y, halfWidth, halfHeight);
         }
     }

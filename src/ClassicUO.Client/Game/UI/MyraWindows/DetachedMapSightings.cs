@@ -140,17 +140,7 @@ internal sealed partial class DetachedMapMarkers
                 .ThenBy(sighting => sighting.Facet).ThenBy(sighting => sighting.X).ThenBy(sighting => sighting.Y)
                 .Take(150).ToArray();
             foreach (var sighting in shown)
-            {
-                string layer = TazLang.Get(sightings.LayerFor(sighting) switch
-                {
-                    MapSightingLayers.Vendors => "detached_map_sighting_vendor",
-                    MapSightingLayers.Bosses => "detached_map_sighting_boss",
-                    MapSightingLayers.SuperBosses => "detached_map_sighting_super_boss",
-                    MapSightingLayers.Npcs => "detached_map_sighting_npc",
-                    _ => sightings.IsReady(sighting) ? "detached_map_sighting_monster" : "detached_map_sighting_review"
-                });
-                list.Widgets.Add(Label($"{sighting.Name} · {layer} · {sighting.X}, {sighting.Y} ({sighting.Facet})"));
-            }
+                list.Widgets.Add(Label($"{sightings.DisplayLabel(sighting)} - {sighting.X}, {sighting.Y} ({sighting.Facet})"));
             int matchingReady = matches.Count(sightings.IsReady);
             publish.Text = TazLang.Get("detached_map_sighting_publish", [matchingReady.ToString()]);
             publish.Enabled = matchingReady > 0;

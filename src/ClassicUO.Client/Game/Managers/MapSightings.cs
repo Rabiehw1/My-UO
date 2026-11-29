@@ -3,8 +3,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using ClassicUO.Utility;
 using ClassicUO.Configuration;
 using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
@@ -183,6 +186,56 @@ internal sealed class MapSightings(World world)
     {
         MapSightingLayers tier = IsMonsterLayer(sighting.Kind) ? TierFor(sighting.Name) : MapSightingLayers.None;
         return tier == MapSightingLayers.None ? sighting.Kind : tier;
+    }
+
+    internal string HoverLabel(MapSighting sighting)
+    {
+        string name = PlainLabel(sighting.Name);
+        if (LayerFor(sighting) is MapSightingLayers.Npcs or MapSightingLayers.Vendors)
+        {
+            string description = $"{name} {PlainLabel(sighting.Details)}";
+            if (ProfessionRoles.FirstOrDefault(role => HasRole(description, [role])) is { } profession)
+                return char.ToUpperInvariant(profession[0]) + profession[1..];
+        }
+
+        return name;
+    }
+
+    internal string DisplayLabel(MapSighting sighting)
+    {
+        string name = PlainLabel(sighting.Name);
+        string details = PlainLabel(sighting.Details);
+        var layer = LayerFor(sighting);
+        string category = TazLang.Get(layer switch
+        {
+            MapSightingLayers.Vendors => "detached_map_sighting_vendor",
+            MapSightingLayers.Npcs => "detached_map_sighting_npc",
+            MapSightingLayers.Bosses => "detached_map_sighting_boss",
+            MapSightingLayers.SuperBosses => "detached_map_sighting_super_boss",
+            _ => IsReady(sighting) ? "detached_map_sighting_monster" : "detached_map_sighting_review"
+        });
+
+        // Property lists also contain status and combat information. Only use them to fill in a missing profession.
+        if (layer is MapSightingLayers.Npcs or MapSightingLayers.Vendors &&
+            !HasRole(name, ProfessionRoles) &&
+            ProfessionRoles.FirstOrDefault(role => HasRole(details, [role])) is { } profession)
+        {
+            name = $"{name} ({char.ToUpperInvariant(profession[0])}{profession[1..]})";
+        }
+
+        return $"{category}: {name}";
+    }
+
+    private static string PlainLabel(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+            return "";
+
+        string plain = WebUtility.HtmlDecode(text);
+        // Saved properties may have been truncated partway through a formatting tag.
+        plain = RegexHelper.GetRegex(@"</?[a-z][^<>]*(?:>|$)", RegexOptions.IgnoreCase).Replace(plain, " ");
+        plain = RegexHelper.GetRegex(@"\s+").Replace(plain, " ");
+        return plain.Trim();
     }
 
     internal IEnumerable<MapSighting> Pending()
