@@ -602,8 +602,7 @@ internal static class GumpHelpers
             }
         }
 
-        if (string.Equals(world.ServerName?.Trim(), "Zuluhotel Omega Beta", StringComparison.OrdinalIgnoreCase) &&
-            Array.Exists(lines, line => line?.Contains("Omega Vanity Shop", StringComparison.OrdinalIgnoreCase) == true))
+        if (IsVanityShop(gump, lines))
         {
             AddVanityShopFrame(gump);
         }
@@ -734,6 +733,33 @@ internal static class GumpHelpers
         world.OnServerGumpReceived(gump, lines);
 
         return gump;
+    }
+
+    private static bool IsVanityShop(Gump gump, string[] lines)
+    {
+        bool runebook = false, runicAtlas = false;
+        bool Matches(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            string plain = Regex.Replace(System.Net.WebUtility.HtmlDecode(text), "<[^>]*>", "");
+            plain = Regex.Replace(plain, @"\s+", " ");
+            runebook |= plain.Contains("Runebook Transcription Scroll", StringComparison.OrdinalIgnoreCase);
+            runicAtlas |= plain.Contains("Runic Atlas Transcription Scroll", StringComparison.OrdinalIgnoreCase);
+            return plain.Contains("Omega Vanity Shop", StringComparison.OrdinalIgnoreCase) || (runebook && runicAtlas);
+        }
+
+        foreach (string line in lines)
+            if (Matches(line))
+                return true;
+
+        // Localized gump labels are resolved into controls by the client.
+        foreach (IGui child in gump.Children)
+            if (Matches(child switch { Label label => label.Text, HtmlControl html => html.Text, _ => "" }))
+                return true;
+
+        return false;
     }
 
     private static void AddVanityShopFrame(Gump gump)
