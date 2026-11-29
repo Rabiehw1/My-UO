@@ -21,10 +21,11 @@ public enum MapSightingLayers
     Vendors = 2,
     Monsters = 4,
     Bosses = 8,
-    SuperBosses = 16
+    SuperBosses = 16,
+    Ignored = 32
 }
 
-internal sealed record MapSighting(int Facet, int X, int Y, string Name, string Details, ushort Graphic, ushort Hue, MapSightingLayers Kind, DateTimeOffset? LastSeen = null);
+internal sealed record MapSighting(int Facet, int X, int Y, string Name, string Details, ushort Graphic, ushort Hue, MapSightingLayers Kind, DateTimeOffset? LastSeen = null, bool? Published = null);
 internal sealed record MapTown(string Name, int Facet, int X, int Y, int Radius)
 {
     internal bool Contains(int facet, int x, int y) => Facet == facet
@@ -44,29 +45,42 @@ internal sealed partial class MapSightingsJsonContext : JsonSerializerContext;
 internal sealed class MapSightings(World world)
 {
     private const int CellSize = 16;
+    private const long MetadataRetryMs = 60000;
     private static readonly string[] VendorRoles =
     [
         "vendor", "shopkeeper", "merchant", "banker", "blacksmith", "armorer", "weaponsmith",
         "alchemist", "provisioner", "innkeeper", "baker", "butcher", "carpenter", "tailor",
         "tanner", "jeweler", "fletcher", "stable master", "stablemaster", "tinker", "reagent seller"
     ];
-    private static readonly string[] BossRoles = ["boss", "superboss"];
-    private static readonly string[] SuperBossRoles = ["super boss", "superboss"];
+    private static readonly string[] BossRoles = ["boss"];
+    private static readonly string[] PetRoles = ["tame", "tamed", "bonded", "summoned"];
+    private static readonly string[] SuperBossRoles = ["super boss", "super-boss", "superboss"];
     private static readonly string[] NpcRoles = ["guard", "healer", "quest giver", "town crier", "guildmaster", "guild master"];
 
-    private static readonly string[] ProfessionRoles = new[]
+    private static readonly string[] TradeRoles = new[]
     {
         "bard", "musician", "mage", "scribe", "fisherman", "miner", "lumberjack",
-        "farmer", "brewer", "cook", "bowyer", "cartographer", "weaver", "beggar"
-    }.Concat(VendorRoles.OrderByDescending(role => role.Length)).Concat(NpcRoles).ToArray();
+        "farmer", "brewer", "cook", "bowyer", "cartographer", "weaver"
+    }.Concat(VendorRoles.OrderByDescending(role => role.Length)).ToArray();
+    private static readonly string[] ProfessionRoles = TradeRoles.Concat(NpcRoles).Append("beggar").ToArray();
+    private static readonly string[] AnimalNames =
+    [
+        "horse", "pack horse", "rabbit", "hare", "cow", "bull", "sheep", "goat", "pig", "boar", "dog",
+        "cat", "chicken", "deer", "doe", "hind", "great hart", "llama", "pack llama", "eagle",
+        "bird", "rat", "wolf", "timber wolf", "grey wolf", "gray wolf", "bear", "black bear", "brown bear",
+        "grizzly bear", "polar bear", "gorilla", "dolphin", "walrus", "alligator", "panther", "cougar", "snow leopard"
+    ];
 
     private readonly record struct LocationKey(int Facet, int X, int Y, ushort Graphic, ushort Hue, string Name, MapSightingLayers Group);
     private readonly Dictionary<LocationKey, MapSighting> _locations = new();
+    private readonly Dictionary<uint, long> _lastMetadataRequest = new();
     private MapSightingsData _data = new();
     private string? _path;
     private bool _dirty;
     private bool _readFailed;
     private long _nextSample;
+    private long _nextMetadataRequest;
+    private long _nextMetadataCleanup;
     private long _nextSave;
 
     internal IEnumerable<MapSighting> Visible(int facet, MapSightingLayers layers, bool currentTownOnly, Rectangle? bounds = null)
@@ -79,8 +93,9 @@ internal sealed class MapSightings(World world)
         MapTown? town = currentTownOnly ? CurrentTown() : null;
         foreach (MapSighting sighting in _locations.Values)
         {
-            if (sighting.Facet != facet || bounds is Rectangle viewport && !viewport.Contains(sighting.X + 1, sighting.Y + 1)
-                || (layers & LayerFor(sighting)) == 0)
+            MapSightingLayers layer = LayerFor(sighting);
+            if (layer == MapSightingLayers.Ignored || sighting.Published == false || sighting.Facet != facet || bounds is Rectangle viewport && !viewport.Contains(sighting.X + 1, sighting.Y + 1)
+                || (layers & layer) == 0)
                 continue;
 
             if (currentTownOnly && sighting.Kind == MapSightingLayers.Vendors
@@ -170,6 +185,46 @@ internal sealed class MapSightings(World world)
         return tier == MapSightingLayers.None ? sighting.Kind : tier;
     }
 
+    internal IEnumerable<MapSighting> Pending()
+    {
+        EnsureLoaded();
+        return _locations.Values.Where(sighting => sighting.Published == false && LayerFor(sighting) != MapSightingLayers.Ignored);
+    }
+
+    internal bool IsReady(MapSighting sighting) =>
+        LayerFor(sighting) is MapSightingLayers.Npcs or MapSightingLayers.Vendors or MapSightingLayers.Bosses or MapSightingLayers.SuperBosses
+        || IsMonsterLayer(sighting.Kind) && TierFor(sighting.Name) == MapSightingLayers.Monsters;
+
+    internal bool Publish(IEnumerable<MapSighting> sightings, out int count, out MapSightingLayers layers)
+    {
+        var changed = new Dictionary<LocationKey, MapSighting>();
+        layers = MapSightingLayers.None;
+        foreach (MapSighting sighting in sightings)
+        {
+            LocationKey key = KeyFor(sighting);
+            if (!_locations.TryGetValue(key, out var latest) || latest.Published != false || !IsReady(latest))
+                continue;
+
+            changed.Add(key, latest);
+            _locations[key] = latest with { Published = true };
+            layers |= LayerFor(latest);
+        }
+
+        count = changed.Count;
+        if (count == 0)
+            return true;
+
+        _dirty = true;
+        if (Flush())
+            return true;
+
+        foreach (var (key, sighting) in changed)
+            _locations[key] = sighting;
+        count = 0;
+        layers = MapSightingLayers.None;
+        return false;
+    }
+
     internal void Update()
     {
         long now = Environment.TickCount64;
@@ -177,8 +232,15 @@ internal sealed class MapSightings(World world)
         {
             _nextSample = now + 1000;
             EnsureLoaded();
+            if (now >= _nextMetadataCleanup)
+            {
+                _nextMetadataCleanup = now + MetadataRetryMs;
+                foreach (var (serial, requested) in _lastMetadataRequest)
+                    if (now - requested >= MetadataRetryMs)
+                        _lastMetadataRequest.Remove(serial);
+            }
             foreach (Mobile mobile in world.Mobiles.Values)
-                Observe(mobile, confirmedVendor: false);
+                Observe(mobile, confirmedVendor: false, now);
         }
 
         if (_dirty && now >= _nextSave)
@@ -193,46 +255,68 @@ internal sealed class MapSightings(World world)
         if (world.InGame && ProfileManager.CurrentProfile?.WorldMapRecordSightings == true)
         {
             EnsureLoaded();
-            Observe(mobile, confirmedVendor: true);
+            Observe(mobile, confirmedVendor: true, Environment.TickCount64);
         }
     }
 
-    private void Observe(Mobile mobile, bool confirmedVendor)
+    private void Observe(Mobile mobile, bool confirmedVendor, long now)
     {
         if (mobile == world.Player || mobile.IsPlayer || mobile.InParty || mobile.IsRenamable || mobile.IsDead
             || mobile.IsDestroyed || mobile.Distance > world.ClientViewRange)
             return;
 
-        world.OPL.TryGetNameAndData(mobile.Serial, out string? propertyName, out string? properties);
-        string name = CleanName(string.IsNullOrWhiteSpace(mobile.Name) ? propertyName : mobile.Name);
+        bool hasProperties = world.OPL.TryGetNameAndData(mobile.Serial, out string? propertyName, out string? properties);
+        string name = CleanName(string.IsNullOrWhiteSpace(propertyName) ? mobile.Name : propertyName);
+        bool person = Mobile.IsHumanBody(mobile.Graphic);
+        string classification = $"{name} {mobile.Title} {properties}";
+        bool superBoss = HasRole(classification, SuperBossRoles);
+        bool boss = superBoss || HasRole(classification, BossRoles);
+        if (!confirmedVendor && !boss && (!person && IsAnimal(name)
+            || HasRole(classification, PetRoles)))
+            return;
+
+        if (!hasProperties && !confirmedVendor && now >= _nextMetadataRequest
+            && (!_lastMetadataRequest.TryGetValue(mobile.Serial, out long lastRequest) || now - lastRequest >= MetadataRetryMs))
+        {
+            _nextMetadataRequest = now + 1000;
+            _lastMetadataRequest[mobile.Serial] = now;
+            if (world.ClientFeatures.TooltipsEnabled)
+                world.OPL.Contains(mobile.Serial);
+            else
+                ForcedTooltipManager.RequestName(world, mobile.Serial);
+        }
+
+        if (name.Length == 0)
+            return;
+
         string details = CleanName(string.IsNullOrWhiteSpace(mobile.Title) ? properties : mobile.Title);
-        string classification = $"{name} {details}";
-        var knownCreature = WeaponSwitchCatalog.Find(mobile.Graphic, mobile.Hue);
-        bool vendor = confirmedVendor || mobile.IsHuman && HasRole(classification, VendorRoles);
+        string? trade = person && !boss ? TradeRoles.FirstOrDefault(role => HasRole(classification, [role])) : null;
         MapSightingLayers kind;
-        if (vendor)
+        if (confirmedVendor || trade != null)
+        {
             kind = MapSightingLayers.Vendors;
-        else if (HasRole(classification, BossRoles))
-            kind = MonsterTier(classification);
-        else if (knownCreature != null && (!mobile.IsHuman
-            || knownCreature.Name.Split(" / ").Any(candidate => HasRole(classification, [candidate]))))
-            kind = MapSightingLayers.Monsters;
-        else if (HasRole(classification, NpcRoles) || mobile.IsHuman && mobile.NotorietyFlag == NotorietyFlag.Invulnerable)
+            if (trade != null && !HasRole($"{name} {details}", [trade]))
+                details = details.Length == 0 ? trade : $"{trade} · {details}";
+        }
+        else if (boss)
+            kind = superBoss ? MapSightingLayers.SuperBosses : MapSightingLayers.Bosses;
+        else if (person && (HasRole(classification, NpcRoles) || mobile.NotorietyFlag == NotorietyFlag.Invulnerable))
             kind = MapSightingLayers.Npcs;
-        else if (!mobile.IsHuman)
+        else if ((!person && mobile.NotorietyFlag is NotorietyFlag.Gray or NotorietyFlag.Enemy or NotorietyFlag.Murderer)
+                 || WeaponSwitchCatalog.Find(mobile.Graphic, mobile.Hue) is { } known
+                    && known.Name.Split(" / ").Any(candidate => HasRole(name, [candidate])))
             kind = MapSightingLayers.Monsters;
         else
             return;
 
-        if (name.Length == 0)
-        {
-            if (!IsMonsterLayer(kind))
-                return;
-
-            name = knownCreature?.Name ?? $"Creature 0x{mobile.Graphic:X4}";
-        }
-
         Add(new MapSighting(world.MapIndex, mobile.X, mobile.Y, name, details, mobile.Graphic, mobile.Hue, kind));
+    }
+
+    private static bool IsAnimal(string name)
+    {
+        string species = name.StartsWith("an ", StringComparison.OrdinalIgnoreCase) ? name[3..]
+            : name.StartsWith("a ", StringComparison.OrdinalIgnoreCase) ? name[2..] : name;
+        return AnimalNames.Contains(species, StringComparer.OrdinalIgnoreCase);
     }
 
     internal void RecordShop(int facet, int x, int y, string? name)
@@ -247,7 +331,7 @@ internal sealed class MapSightings(World world)
 
     private void Add(MapSighting sighting)
     {
-        if (_path == null || _readFailed)
+        if (_path == null || _readFailed || LayerFor(sighting) == MapSightingLayers.Ignored)
             return;
 
         sighting = sighting with { LastSeen = DateTimeOffset.UtcNow };
@@ -263,14 +347,15 @@ internal sealed class MapSightings(World world)
                 {
                     X = existing.X, Y = existing.Y,
                     Kind = Rank(sighting.Kind) >= Rank(existing.Kind) ? sighting.Kind : existing.Kind,
-                    Details = sighting.Details.Length >= existing.Details.Length ? sighting.Details : existing.Details
+                    Details = sighting.Details.Length >= existing.Details.Length ? sighting.Details : existing.Details,
+                    Published = existing.Published
                 };
                 _dirty = true;
             }
         }
         else
         {
-            _locations.Add(key, sighting);
+            _locations.Add(key, sighting with { Published = false });
             _dirty = true;
         }
     }
@@ -288,9 +373,6 @@ internal sealed class MapSightings(World world)
         MapSightingLayers.SuperBosses => 2,
         _ => 0
     };
-
-    private static MapSightingLayers MonsterTier(string text) =>
-        HasRole(text, SuperBossRoles) ? MapSightingLayers.SuperBosses : MapSightingLayers.Bosses;
 
     private static bool HasRole(string text, string[] roles)
     {
@@ -350,10 +432,12 @@ internal sealed class MapSightings(World world)
         }
     }
 
-    internal void Flush()
+    internal bool Flush()
     {
-        if (!_dirty || _path == null || _readFailed)
-            return;
+        if (!_dirty)
+            return true;
+        if (_path == null || _readFailed)
+            return false;
 
         string temporary = _path + ".tmp";
         try
@@ -362,10 +446,12 @@ internal sealed class MapSightings(World world)
             File.WriteAllText(temporary, JsonSerializer.Serialize(_data, MapSightingsJsonContext.Default.MapSightingsData));
             File.Move(temporary, _path, true);
             _dirty = false;
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             Log.Error($"Could not save map sightings: {ex}");
+            return false;
         }
         finally
         {
@@ -377,10 +463,11 @@ internal sealed class MapSightings(World world)
     {
         Flush();
         _locations.Clear();
+        _lastMetadataRequest.Clear();
         _data = new();
         _path = null;
         _dirty = false;
         _readFailed = false;
-        _nextSample = _nextSave = 0;
+        _nextSample = _nextSave = _nextMetadataRequest = _nextMetadataCleanup = 0;
     }
 }

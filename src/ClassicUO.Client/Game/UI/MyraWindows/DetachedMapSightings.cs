@@ -19,13 +19,14 @@ internal sealed partial class DetachedMapMarkers
         _content.Widgets.Add(new MyraButton(TazLang.Get("detached_map_files"), () => ShowFiles()));
         var profile = ProfileManager.CurrentProfile;
         var sightings = _map.MapWorld.MapSightings;
-        AddToggle("Record nearby NPCs and creatures", profile.WorldMapRecordSightings,
+        AddToggle(TazLang.Get("detached_map_record_sightings"), profile.WorldMapRecordSightings,
             value =>
             {
                 profile.WorldMapRecordSightings = value;
                 if (!value)
                     sightings.Flush();
             });
+        _content.Widgets.Add(DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_review_sightings"), ShowSightingLog, primary: true));
         _content.Widgets.Add(DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_profession_picker"), () => ShowNearbyProfessions(ShowSightings)));
         _content.Widgets.Add(Label("Show saved sightings"));
         foreach (var (label, layer) in new[]
@@ -46,6 +47,117 @@ internal sealed partial class DetachedMapMarkers
         _content.Widgets.Add(_townStatus);
         _content.Widgets.Add(new MyraButton("Manage town areas", ShowTownAreas));
         _content.Widgets.Add(new MyraButton("Set creature tiers", ShowCreatureTiers));
+    }
+
+    private void ShowSightingLog()
+    {
+        Show();
+        var sightings = _map.MapWorld.MapSightings;
+        var profile = ProfileManager.CurrentProfile;
+        var search = new MyraInputBox { HintText = TazLang.Get("detached_map_sighting_search") };
+        var filter = Choice(new[] { "all", "ready", "review" }.Select(key => TazLang.Get($"detached_map_sighting_{key}")), 0);
+        var list = new ListView { Height = 165 };
+        var summary = Label("");
+        var status = Label("");
+        var publish = DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_sighting_publish"), primary: true);
+        var boss = DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_sighting_boss"));
+        var superBoss = DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_sighting_super_boss"));
+        var ignore = DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_sighting_ignore"));
+        MapSighting[] matches = [];
+        MapSighting[] shown = [];
+        MapSighting? Selection() => list.SelectedIndex is int index && index < shown.Length ? shown[index] : null;
+
+        _content.Widgets.Add(Row(
+            DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_back"), ShowSightings),
+            DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_sighting_refresh"), Refresh)));
+        _content.Widgets.Add(Label(TazLang.Get("detached_map_sighting_help")));
+        _content.Widgets.Add(search);
+        _content.Widgets.Add(filter);
+        _content.Widgets.Add(summary);
+        _content.Widgets.Add(list);
+        _content.Widgets.Add(Row(boss, superBoss, ignore));
+        _content.Widgets.Add(publish);
+        _content.Widgets.Add(status);
+        search.TextChangedByUser += (_, _) => Refresh();
+        filter.ListView.SelectedIndexChanged += (_, _) => Refresh();
+        list.SelectedIndexChanged += (_, _) => UpdateActions();
+        boss.OnClick = () => SetTier(MapSightingLayers.Bosses);
+        superBoss.OnClick = () => SetTier(MapSightingLayers.SuperBosses);
+        ignore.OnClick = () => SetTier(MapSightingLayers.Ignored);
+        publish.OnClick = () =>
+        {
+            if (sightings.Publish(matches, out int count, out MapSightingLayers layers))
+            {
+                profile.WorldMapSightingLayers |= layers;
+                Refresh();
+                status.Text = TazLang.Get("detached_map_sighting_published", [count.ToString()]);
+            }
+            else
+                status.Text = TazLang.Get("detached_map_sighting_write_failed");
+        };
+        Refresh();
+
+        void SetTier(MapSightingLayers tier)
+        {
+            if (Selection() is not { } sighting || sightings.IsReady(sighting))
+                return;
+
+            var previous = sightings.TierFor(sighting.Name);
+            sightings.SetTier(sighting.Name, tier);
+            if (sightings.Flush())
+                Refresh();
+            else
+            {
+                sightings.SetTier(sighting.Name, previous);
+                status.Text = TazLang.Get("detached_map_sighting_write_failed");
+            }
+        }
+
+        void UpdateActions()
+        {
+            bool needsTier = Selection() is { } sighting && !sightings.IsReady(sighting);
+            boss.Enabled = superBoss.Enabled = ignore.Enabled = needsTier;
+        }
+
+        void Refresh()
+        {
+            MapSighting[] pending = sightings.Pending().ToArray();
+            int ready = pending.Count(sightings.IsReady);
+            summary.Text = TazLang.Get("detached_map_sighting_counts", [ready.ToString(), (pending.Length - ready).ToString()]);
+            string query = search.Text?.Trim() ?? "";
+            matches = pending.Where(sighting =>
+                (sighting.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                 sighting.Details.Contains(query, StringComparison.OrdinalIgnoreCase)) &&
+                (filter.ListView.SelectedIndex switch
+                {
+                    1 => sightings.IsReady(sighting),
+                    2 => !sightings.IsReady(sighting),
+                    _ => true
+                })).ToArray();
+            list.SelectedIndex = null;
+            list.Widgets.Clear();
+            shown = matches.OrderBy(sighting => sighting.Name, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(sighting => sighting.Facet).ThenBy(sighting => sighting.X).ThenBy(sighting => sighting.Y)
+                .Take(150).ToArray();
+            foreach (var sighting in shown)
+            {
+                string layer = TazLang.Get(sightings.LayerFor(sighting) switch
+                {
+                    MapSightingLayers.Vendors => "detached_map_sighting_vendor",
+                    MapSightingLayers.Bosses => "detached_map_sighting_boss",
+                    MapSightingLayers.SuperBosses => "detached_map_sighting_super_boss",
+                    MapSightingLayers.Npcs => "detached_map_sighting_npc",
+                    _ => sightings.IsReady(sighting) ? "detached_map_sighting_monster" : "detached_map_sighting_review"
+                });
+                list.Widgets.Add(Label($"{sighting.Name} · {layer} · {sighting.X}, {sighting.Y} ({sighting.Facet})"));
+            }
+            int matchingReady = matches.Count(sightings.IsReady);
+            publish.Text = TazLang.Get("detached_map_sighting_publish", [matchingReady.ToString()]);
+            publish.Enabled = matchingReady > 0;
+            status.Text = matches.Length > shown.Length
+                ? TazLang.Get("detached_map_sighting_more", [shown.Length.ToString(), matches.Length.ToString()]) : "";
+            UpdateActions();
+        }
     }
 
     private void ShowNearbyProfessions(Action back)
@@ -106,16 +218,17 @@ internal sealed partial class DetachedMapMarkers
             }
 
             var point = new Point(person.X, person.Y);
-            if (_map.DesktopUserMarkers?.Any(marker => marker.MapId == facet && marker.X == point.X
-                && marker.Y == point.Y && marker.Name.Equals(label, StringComparison.OrdinalIgnoreCase)) == true)
+            var existing = _map.DesktopUserMarkers?.FirstOrDefault(marker => marker.MapId == facet && marker.X == point.X
+                && marker.Y == point.Y && marker.Name.Equals(label, StringComparison.OrdinalIgnoreCase));
+            if (existing?.MarkerIconName == "map-vendor")
             {
                 status.Text = TazLang.Get("detached_map_profession_already_saved");
                 return;
             }
 
-            bool saved = _map.TryChangeDesktopMarker(null, new WorldMapGump.WMapMarker
+            bool saved = _map.TryChangeDesktopMarker(existing, new WorldMapGump.WMapMarker
             {
-                X = point.X, Y = point.Y, MapId = facet, Name = label, ColorName = "yellow", ZoomIndex = 4
+                X = point.X, Y = point.Y, MapId = facet, Name = label, ColorName = "green", MarkerIconName = "map-vendor", ZoomIndex = 4
             });
             status.Text = saved
                 ? TazLang.Get("detached_map_profession_saved", [label])
@@ -194,8 +307,8 @@ internal sealed partial class DetachedMapMarkers
 
         var filter = new MyraInputBox { HintText = "Find a recorded creature" };
         var list = new ListView { Height = 125 };
-        var tier = Choice(["Automatic", "Monster", "Boss", "Super boss"], 0);
-        var tiers = new[] { MapSightingLayers.None, MapSightingLayers.Monsters, MapSightingLayers.Bosses, MapSightingLayers.SuperBosses };
+        var tier = Choice(["Automatic", "Monster", "Boss", "Super boss", TazLang.Get("detached_map_sighting_ignore")], 0);
+        var tiers = new[] { MapSightingLayers.None, MapSightingLayers.Monsters, MapSightingLayers.Bosses, MapSightingLayers.SuperBosses, MapSightingLayers.Ignored };
         string[] shown = [];
         void Refresh()
         {
