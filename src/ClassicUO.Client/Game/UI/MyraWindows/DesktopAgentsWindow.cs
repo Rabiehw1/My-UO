@@ -481,6 +481,8 @@ internal sealed class DesktopAgentsWindow
                 executor.Refresh();
             else if (scriptsTabs.SelectedContent is ScriptLibraryTab library)
                 library.RefreshRunning();
+            else if (scriptsTabs.SelectedContent is RecordActionsTab recorder)
+                recorder.Refresh();
         }
 
         EnsureFrame(device, width, height);

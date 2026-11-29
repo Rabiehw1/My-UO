@@ -20,6 +20,7 @@ internal static class ScriptsTabContent
         var tabs = new MyraTabControl();
         tabs.AddTab("Library", () => new ScriptLibraryTab(interaction), rebuildOnSelect: true);
         tabs.AddTab(ScriptExecutorTab.Title, () => new ScriptExecutorTab(), rebuildOnSelect: true);
+        tabs.AddTab(RecordActionsTab.Title, () => new RecordActionsTab());
         tabs.SelectedIndexChanged += (_, _) =>
         {
             interaction.CancelDialog();
