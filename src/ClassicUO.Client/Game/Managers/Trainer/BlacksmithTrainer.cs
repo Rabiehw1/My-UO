@@ -1,9 +1,12 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ClassicUO.Configuration;
 using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
+using ClassicUO.Game.UI.Controls;
+using ClassicUO.Game.UI.Gumps;
 using ClassicUO.IO;
 using ClassicUO.Network;
 
@@ -58,7 +61,52 @@ internal static class BlacksmithTrainer
         [0x0488] = 135,
     };
 
+    private static readonly Dictionary<ushort, string> BetaMetalNames = new()
+    {
+        [0x0000] = "Iron",
+        [0x04C7] = "Spike",
+        [0x046E] = "Fruity",
+        [0x045E] = "Bronze",
+        [0x0480] = "Icerock",
+        [0x0451] = "Blackdwarf",
+        [0x03EA] = "Dull Copper",
+        [0x0457] = "Platinum",
+        [0x03E9] = "Silverrock",
+        [0x046B] = "Darkpagan",
+        [0x0602] = "Orichalcum",
+        [0x017F] = "Mystic",
+        [0x0483] = "Spectral",
+        [0x0852] = "Oldbritain",
+        [0x0455] = "Onyx",
+        [0x04B9] = "Redelven",
+        [0x0279] = "Undead",
+        [0x06B8] = "Pyrite",
+        [0x0482] = "Virginity",
+        [0x0487] = "Malachite",
+        [0x04DF] = "Azurite",
+        [0x0486] = "Lavarock",
+        [0x049E] = "Dripstone",
+        [0x0499] = "Executor",
+        [0x049C] = "Peachblue",
+        [0x0500] = "Destruction",
+        [0x048B] = "Anra",
+        [0x0492] = "Crystal",
+        [0x049F] = "Doom",
+        [0x0501] = "Goddess",
+        [0x0494] = "Dark Sable Ruby",
+        [0x0498] = "Radiant Nimbus Diamond",
+        [0x0488] = "New Zulu",
+    };
+
+    private enum BetaStep { Armor, Plate, OpenMaterials, SelectMaterial, Craft }
+    private static bool _beta;
+    private static BetaStep _betaStep;
+    private static uint _betaGumpId;
+    private static readonly HashSet<string> SeenBetaPages = new(StringComparer.OrdinalIgnoreCase);
     private static Recipe? _pending;
+
+    internal static bool UsesBetaGump(World world) =>
+        string.Equals(world.ServerName?.Trim(), "Zuluhotel Omega Beta", StringComparison.OrdinalIgnoreCase);
     private static long _deadline, _cursorExpiry;
     private static uint _stack, _tool;
     private static int _categoryDepth;
@@ -87,10 +135,13 @@ internal static class BlacksmithTrainer
 
     internal static void Reset()
     {
-        if (_pending != null && TargetManager.NextAutoTarget.TargetSerial == _stack &&
+        if (!_beta && _pending != null && TargetManager.NextAutoTarget.TargetSerial == _stack &&
             TargetManager.NextAutoTarget.ExpiresAt == _cursorExpiry)
             TargetManager.NextAutoTarget.Clear();
         ExistingPieces.Clear();
+        SeenBetaPages.Clear();
+        _betaGumpId = 0;
+        _beta = false;
         _recovery = Recovery.None;
         _timedOut = false;
         _pending = null;
@@ -112,6 +163,8 @@ internal static class BlacksmithTrainer
             _nextCheck = Time.Ticks + 200;
             UpdateRecovery(world);
         }
+        else if (_beta && _recovery == Recovery.None)
+            AdvanceBetaGump(world);
         return _pending != null;
     }
 
@@ -125,7 +178,10 @@ internal static class BlacksmithTrainer
             return false;
         var skill = player.Skills == null ? null : Array.Find(player.Skills, s => s?.Index == 7); // UO Blacksmithy skill ID.
         int value = skill?.ValueFixed ?? 0;
-        var recipe = SelectRecipe(value);
+        bool beta = UsesBetaGump(world);
+        var recipe = beta ? Plate[^1] : SelectRecipe(value);
+        if (beta && value < Plate[^1].Minimum * 10)
+            return Warn(world, "trainer_smith_beta_min");
         if (recipe == null)
             return Warn(world, "trainer_smith_min");
         var bag = player.Backpack;
@@ -142,7 +198,8 @@ internal static class BlacksmithTrainer
         int highest = -1;
         foreach (Item item in world.Items.Values)
         {
-            if (item.Graphic is < 0x1BEF or > 0x1BF5 || item.Amount < recipe.Ingots || item.BackpackOrRootContainer != bag.Serial)
+            if (!IsIngotInBag(item, bag.Serial) || item.Amount < recipe.Ingots ||
+                (beta && !BetaMetalNames.ContainsKey(item.Hue)))
                 continue;
             int rank = MetalRank(value, item.Hue);
             if (rank < 0 || rank < highest || (rank == highest && best != null && item.Amount <= best.Amount))
@@ -153,6 +210,10 @@ internal static class BlacksmithTrainer
         }
         if (best == null)
             return Warn(world, "trainer_smith_stock");
+        if (beta && UIManager.Gumps.OfType<Gump>().Any(gump => IsBetaGump(world, gump) &&
+            gump.FindControls<Button>().Any(button => button.ButtonID is 910008 or 5141 or 900010 or 900005)))
+            return Warn(world, "trainer_smith_beta_open");
+
         _warning = null;
         _pending = recipe;
         _tool = toolSerial;
@@ -161,16 +222,152 @@ internal static class BlacksmithTrainer
         _bag = bag.Serial;
         _categoryDepth = 0;
         _deadline = Time.Ticks + 5000;
-        TargetManager.SetAutoTarget(_stack, TargetType.Neutral, true, 3000);
-        _cursorExpiry = TargetManager.NextAutoTarget.ExpiresAt;
+        _beta = beta;
+        _betaStep = BetaStep.Armor;
+        if (!beta)
+        {
+            TargetManager.SetAutoTarget(_stack, TargetType.Neutral, true, 3000);
+            _cursorExpiry = TargetManager.NextAutoTarget.ExpiresAt;
+        }
         GameActions.DoubleClick(world, toolSerial);
         return true;
+    }
+
+    private static bool IsBetaGump(World world, Gump gump) =>
+        gump.World == world && gump.IsFromServer && !gump.IsDisposed;
+
+    private static IEnumerable<Button> BetaButtons(Gump gump) =>
+        gump.FindControls<Button>().Where(button => button.Page == 0 || button.Page == Math.Max(gump.ActivePage, 1));
+
+    private static void AdvanceBetaGump(World world)
+    {
+        if (_betaGumpId == 0)
+        {
+            var candidates = UIManager.Gumps.OfType<Gump>().Where(gump => IsBetaGump(world, gump) &&
+                BetaButtons(gump).Any(button => button.ButtonID == 910008 && button.ButtonAction == ButtonAction.Activate))
+                .Take(2).ToArray();
+            if (candidates.Length != 1)
+                return;
+            _betaGumpId = candidates[0].ServerSerial;
+        }
+
+        var gump = UIManager.GetGumpServer(_betaGumpId);
+        if (gump == null || !IsBetaGump(world, gump))
+            return;
+
+        if (_betaStep == BetaStep.SelectMaterial)
+        {
+            SelectBetaMaterial(world, gump);
+            return;
+        }
+
+        int button = _betaStep switch
+        {
+            BetaStep.Armor => 910008,
+            BetaStep.Plate => 5141,
+            BetaStep.OpenMaterials => 900010,
+            BetaStep.Craft => 900005,
+            _ => 0
+        };
+        if (!BetaButtons(gump).Any(control => control.ButtonID == button && control.ButtonAction == ButtonAction.Activate))
+            return;
+
+        if (_betaStep == BetaStep.Craft)
+        {
+            if (CountMetal(world) < _pending!.Ingots)
+            {
+                Pause(world, "trainer_smith_stock");
+                return;
+            }
+
+            BeginOutputWait(world, 0);
+        }
+        else
+        {
+            _betaStep++;
+            _deadline = Time.Ticks + 5000;
+        }
+
+        ReplyBeta(world, gump, button);
+    }
+
+    private static void SelectBetaMaterial(World world, Gump gump)
+    {
+        var labels = gump.Children.OfType<Control>()
+            .Where(control => !control.IsDisposed && (control.Page == 0 || control.Page == Math.Max(gump.ActivePage, 1)))
+            .Select(control => (Control: control, Text: control switch
+            {
+                Label label => label.Text,
+                HtmlControl html => html.Text,
+                _ => ""
+            }))
+            .Where(label => !string.IsNullOrWhiteSpace(label.Text))
+            .Select(label => (label.Control, Text: System.Text.RegularExpressions.Regex.Replace(label.Text, "<[^>]*>", "").Trim()))
+            .OrderBy(label => label.Control.Y)
+            .ToArray();
+        string material = BetaMetalNames[_metalHue] + " Ingot";
+        var choice = labels.FirstOrDefault(label => label.Text.StartsWith(material + " ", StringComparison.OrdinalIgnoreCase) ||
+            label.Text.Equals(material, StringComparison.OrdinalIgnoreCase));
+
+        var button = choice.Control == null ? null : MatchingBetaButton(gump, choice.Control);
+        if (button is { ButtonAction: ButtonAction.Activate })
+        {
+            _betaStep = BetaStep.Craft;
+            _deadline = Time.Ticks + 5000;
+            ReplyBeta(world, gump, button.ButtonID);
+            return;
+        }
+
+        var firstMetal = labels.FirstOrDefault(label => label.Text.Contains(" Ingot", StringComparison.OrdinalIgnoreCase));
+        if (firstMetal.Control == null)
+            return;
+
+        var next = labels.FirstOrDefault(label => label.Text.Equals("Next Page", StringComparison.OrdinalIgnoreCase));
+        var nextButton = next.Control == null ? null : MatchingBetaButton(gump, next.Control);
+        if (nextButton == null || !SeenBetaPages.Add(firstMetal.Text))
+        {
+            Pause(world, "trainer_smith_beta_material");
+            return;
+        }
+
+        _deadline = Time.Ticks + 5000;
+        if (nextButton.ButtonAction == ButtonAction.SwitchPage)
+            gump.ChangePage(nextButton.ToPage);
+        else
+            ReplyBeta(world, gump, nextButton.ButtonID);
+    }
+
+    private static Button? MatchingBetaButton(Gump gump, Control label)
+    {
+        double scale = ProfileManager.CurrentProfile?.ServerGumpScale ?? 1;
+        return BetaButtons(gump).Where(button => button.X < label.X && label.X - button.X <= 65 * scale &&
+            Math.Abs(button.Y - label.Y) <= 10 * scale)
+            .MinBy(button => Math.Abs(button.Y - label.Y) * 65 + label.X - button.X);
+    }
+
+    private static void ReplyBeta(World world, Gump gump, int button)
+    {
+        GameActions.ReplyGump(world, gump.LocalSerial, gump.ServerSerial, button);
+        gump.Dispose();
+    }
+
+    private static void BeginOutputWait(World world, ushort graphic)
+    {
+        _outputGraphic = graphic;
+        foreach (var item in world.Items.Values)
+            if (IsPlate(_pending!.Name, item.Graphic, graphic))
+                ExistingPieces.Add(item.Serial);
+
+        _stockBefore = CountMetal(world);
+        _recovery = Recovery.AwaitPiece;
+        _deadline = Time.Ticks + 15000;
+        _nextCheck = Time.Ticks + 350;
     }
 
     // Inspect a copy so menus we don't own still open normally.
     internal static bool TryMenu(World world, uint serial, ushort id, string title, int count, StackDataReader entries)
     {
-        if (_recovery != Recovery.None || !Waiting(world) || _pending == null ||
+        if (_beta || _recovery != Recovery.None || !Waiting(world) || _pending == null ||
             TargetManager.NextAutoTarget.TargetSerial == _stack)
             return false;
         bool smith = serial == _tool || serial == _stack ||
@@ -202,16 +399,7 @@ internal static class BlacksmithTrainer
         if (best == 0 || (best < 3 && ++_categoryDepth > 2))
             return false;
         if (best == 3)
-        {
-            _outputGraphic = graphic;
-            foreach (var item in world.Items.Values)
-                if (IsPlate(_pending.Name, item.Graphic, _outputGraphic))
-                    ExistingPieces.Add(item.Serial);
-            _stockBefore = CountMetal(world);
-            _recovery = Recovery.AwaitPiece;
-            _deadline = Time.Ticks + 15000;
-            _nextCheck = Time.Ticks + 350;
-        }
+            BeginOutputWait(world, graphic);
         if (gray)
             AsyncNetClient.Socket.Send_GrayMenuResponse(serial, id, (ushort)index);
         else
@@ -232,16 +420,20 @@ internal static class BlacksmithTrainer
             _ => false
         };
 
+    private static bool IsIngotInBag(Item item, uint bag) =>
+        item.Graphic is >= 0x1BEF and <= 0x1BF5 && item.BackpackOrRootContainer == bag;
+
     private static int CountMetal(World world)
     {
         int amount = 0;
         foreach (var item in world.Items.Values)
-            if (item.Graphic is >= 0x1BEF and <= 0x1BF5 && item.Hue == _metalHue && item.BackpackOrRootContainer == _bag)
+            if (IsIngotInBag(item, _bag) && item.Hue == _metalHue)
                 amount += item.Amount;
         return amount;
     }
 
-    private static bool MatchesOutput(Item item) => _pending != null && item.Container == _bag && item.Hue == _metalHue &&
+    private static bool MatchesOutput(Item item) => _pending != null && item.Container == _bag &&
+        item.Hue == _metalHue &&
         !ExistingPieces.Contains(item.Serial) && IsPlate(_pending.Name, item.Graphic, _outputGraphic);
 
     private static GameObject? NearbyForge(World world)
