@@ -237,6 +237,7 @@ namespace ClassicUO.Game.UI.Gumps
             if (ProfileManager.CurrentProfile.DisableSystemChatWhileJournalOpen && UIManager.GetGump<ResizableJournal>() != null)
                 return;
 
+            var displayColor = MessageManager.GetItemIdDisplayColor(e.Text, e.Hue, e.TextType);
             switch (e.Type)
             {
                 case MessageType.Regular when e.Parent == null || !SerialHelper.IsValid(e.Parent.Serial):
@@ -244,17 +245,17 @@ namespace ClassicUO.Game.UI.Gumps
                 case MessageType.System:
                     if (!string.IsNullOrEmpty(e.Name) && !e.Name.Equals("system", StringComparison.InvariantCultureIgnoreCase))
                     {
-                        AddLine($"{e.Name}: {e.Text}", e.Font, e.Hue, e.IsUnicode);
+                        AddLine($"{e.Name}: {e.Text}", e.Font, e.Hue, e.IsUnicode, displayColor);
                     }
                     else
                     {
-                        AddLine(e.Text, e.Font, e.Hue, e.IsUnicode);
+                        AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor);
                     }
 
                     break;
 
                 case MessageType.Label when e.Parent == null || !SerialHelper.IsValid(e.Parent.Serial):
-                    AddLine(e.Text, e.Font, e.Hue, e.IsUnicode);
+                    AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor);
 
                     break;
 
@@ -281,7 +282,7 @@ namespace ClassicUO.Game.UI.Gumps
                     {
                         if (string.IsNullOrEmpty(e.Name) || e.Name.Equals("system", StringComparison.InvariantCultureIgnoreCase))
                         {
-                            AddLine(e.Text, e.Font, e.Hue, e.IsUnicode);
+                            AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor);
                         }
                     }
 
@@ -328,7 +329,10 @@ namespace ClassicUO.Game.UI.Gumps
             }
         }
 
-        public void AddLine(string text, byte font, ushort hue, bool isunicode)
+        public void AddLine(string text, byte font, ushort hue, bool isunicode) =>
+            AddLine(text, font, hue, isunicode, null);
+
+        private void AddLine(string text, byte font, ushort hue, bool isunicode, Microsoft.Xna.Framework.Color? displayColor)
         {
             if (_textEntries.Count >= 30)
             {
@@ -340,13 +344,13 @@ namespace ClassicUO.Game.UI.Gumps
 
             ChatLineTime last = _textEntries.Last?.Value;
 
-            if (last != null && last.Duplicate(text))
+            if (last != null && last.Duplicate(text, hue, displayColor))
             {
                 last.IncreaseCount();
                 return;
             }
 
-            _textEntries.AddLast(new ChatLineTime(text, font, isunicode, hue));
+            _textEntries.AddLast(new ChatLineTime(text, font, isunicode, hue, displayColor));
         }
 
         internal void Resize()
@@ -916,11 +920,16 @@ namespace ClassicUO.Game.UI.Gumps
             private TextBox textBox;
             private string text;
             private int count = 1;
-            public ChatLineTime(string text, byte font, bool isunicode, ushort hue)
+            private readonly ushort _hue;
+            private readonly Microsoft.Xna.Framework.Color? _displayColor;
+
+            public ChatLineTime(string text, byte font, bool isunicode, ushort hue, Microsoft.Xna.Framework.Color? displayColor)
             {
                 this.text = text;
+                _hue = hue;
+                _displayColor = displayColor;
                 var options = new TextBox.RTLOptions { Width = ProfileManager.GlobalSettings.SystemChatMaxWidth, StrokeEffect = true };
-                textBox = TextBox.GetOne(text, ProfileManager.CurrentProfile.GameWindowSideChatFont, ProfileManager.CurrentProfile.GameWindowSideChatFontSize, hue, options);
+                textBox = TextBox.GetOne(text, ProfileManager.CurrentProfile.GameWindowSideChatFont, ProfileManager.CurrentProfile.GameWindowSideChatFontSize, displayColor ?? TextBox.ConvertHueToColor(hue), options);
                 _createdTime = Time.Ticks + Constants.TIME_DISPLAY_SYSTEM_MESSAGE_TEXT;
             }
 
@@ -930,7 +939,8 @@ namespace ClassicUO.Game.UI.Gumps
 
             public int TextHeight => textBox?.Height ?? 0;
 
-            public bool Duplicate(string text) => this.text == text;
+            public bool Duplicate(string text, ushort hue, Microsoft.Xna.Framework.Color? displayColor) =>
+                this.text == text && _displayColor == displayColor && (displayColor == null || _hue == hue);
 
             public void IncreaseCount()
             {

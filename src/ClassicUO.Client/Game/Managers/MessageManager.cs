@@ -12,6 +12,7 @@ using ClassicUO.Game.UI.Gumps;
 using ClassicUO.Utility;
 using ClassicUO.Game.Scenes;
 using ClassicUO.Game.UI;
+using Microsoft.Xna.Framework;
 
 namespace ClassicUO.Game.Managers
 {
@@ -303,6 +304,23 @@ namespace ClassicUO.Game.Managers
                         lang
                     ) { SuppressOnScreen = suppressOnScreen }
                 );
+        }
+
+        internal static Color? GetItemIdDisplayColor(string text, ushort hue, TextType textType)
+        {
+            if (textType != TextType.SYSTEM || hue is 0 or ushort.MaxValue ||
+                !text.TrimStart().StartsWith("It appears to be ", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            Color color = TextBox.ConvertHueToColor(hue);
+            int brightness = 2126 * color.R + 7152 * color.G + 722 * color.B;
+            if (brightness >= 90 * 10000)
+                return null;
+
+            // Lift dark tones toward gray while preserving the differences between their RGB channels.
+            const int gray = 160;
+            return new Color((3 * color.R + 5 * gray) / 8,
+                (3 * color.G + 5 * gray) / 8, (3 * color.B + 5 * gray) / 8);
         }
 
         public void OnLocalizedMessage(Entity entity, MessageEventArgs args) => LocalizedMessageReceived.Raise(args, entity);

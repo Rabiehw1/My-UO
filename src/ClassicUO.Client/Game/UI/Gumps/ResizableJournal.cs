@@ -417,7 +417,8 @@ namespace ClassicUO.Game.UI.Gumps
             {
                 text = $"{journalEntry.Name}: {journalEntry.Text}";
             }
-            _journalArea.AddEntry(text, journalEntry.Hue, journalEntry.Time, journalEntry.TextType, journalEntry.MessageType);
+            _journalArea.AddEntry(text, journalEntry.Hue, journalEntry.Time, journalEntry.TextType, journalEntry.MessageType,
+                MessageManager.GetItemIdDisplayColor(journalEntry.Text, journalEntry.Hue, journalEntry.TextType));
         }
 
         private void InitJournalEntries()
@@ -695,7 +696,7 @@ namespace ClassicUO.Game.UI.Gumps
                 }
             }
 
-            public void AddEntry(string text, ushort hue, DateTime time, TextType text_type, MessageType messageType)
+            public void AddEntry(string text, ushort hue, DateTime time, TextType text_type, MessageType messageType, Color? displayColor)
             {
                 bool maxScroll = _scrollBar.Value == _scrollBar.MaxValue && !AutoScrollPaused;
 
@@ -719,7 +720,7 @@ namespace ClassicUO.Game.UI.Gumps
 
                 string timestampText = $"{time:t}";
                 var timeS = TextBox.GetOne(timestampText, ProfileManager.CurrentProfile.SelectedTTFJournalFont, ProfileManager.CurrentProfile.SelectedJournalFontSize - 2, 1150, TextBox.RTLOptions.Default());
-                var je = TextBox.GetOne(text, ProfileManager.CurrentProfile.SelectedTTFJournalFont, ProfileManager.CurrentProfile.SelectedJournalFontSize, hue,
+                var je = TextBox.GetOne(text, ProfileManager.CurrentProfile.SelectedTTFJournalFont, ProfileManager.CurrentProfile.SelectedJournalFontSize, displayColor ?? TextBox.ConvertHueToColor(hue),
                     new TextBox.RTLOptions() { Width = Width - (ProfileManager.GlobalSettings.HideJournalTimestamp ? 0 : timeS.Width), CalculateGlyphs = true });
 
                 journalDatas.AddToBack(
