@@ -602,6 +602,12 @@ internal static class GumpHelpers
             }
         }
 
+        if (string.Equals(world.ServerName?.Trim(), "Zuluhotel Omega Beta", StringComparison.OrdinalIgnoreCase) &&
+            Array.Exists(lines, line => line?.Contains("Omega Vanity Shop", StringComparison.OrdinalIgnoreCase) == true))
+        {
+            AddVanityShopFrame(gump);
+        }
+
         // A non-movable gump is placed by the server (often relative to the viewport it was told about), so a
         // remembered position must not override it: neither one from earlier in the session or from the profile at
         // login, nor a permanent one, which for such a gump can only come from the auto-save of all gump positions.
@@ -728,6 +734,57 @@ internal static class GumpHelpers
         world.OnServerGumpReceived(gump, lines);
 
         return gump;
+    }
+
+    private static void AddVanityShopFrame(Gump gump)
+    {
+        const int padding = 8;
+        const int headerHeight = 28;
+        int width = 240;
+        int height = headerHeight + padding;
+        foreach (IGui child in gump.Children)
+        {
+            if (child.IsDisposed)
+                continue;
+
+            child.X += padding;
+            child.Y += headerHeight;
+            width = Math.Max(width, child.Bounds.Right + padding);
+            height = Math.Max(height, child.Bounds.Bottom + padding);
+        }
+
+        gump.CanMove = true;
+        gump.CanCloseWithRightClick = true;
+        gump.CanCloseWithEsc = true;
+
+        var frame = new AlphaBlendControl(0.92f)
+        {
+            Width = width,
+            Height = height,
+            BaseColor = new Color(24, 28, 32),
+            AcceptMouseInput = true,
+            CanMove = true,
+            WantUpdateSize = false
+        };
+        gump.Add(frame);
+        gump.Children.Remove(frame);
+        gump.Children.Insert(0, frame);
+
+        gump.Add(new AlphaBlendControl(1f)
+        {
+            Width = width,
+            Height = headerHeight,
+            BaseColor = new Color(52, 63, 74),
+            AcceptMouseInput = true,
+            CanMove = true,
+            WantUpdateSize = false
+        });
+        gump.Add(new Label("Omega Vanity Shop", true, ushort.MaxValue, font: 3)
+        {
+            X = padding,
+            Y = 6,
+            AcceptMouseInput = false
+        });
     }
 
     /// <summary>
