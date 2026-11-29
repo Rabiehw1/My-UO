@@ -9,6 +9,7 @@ using ClassicUO.Game.UI.Controls;
 using ClassicUO.Game.UI.Gumps;
 using ClassicUO.IO;
 using ClassicUO.Network;
+using ClassicUO.Utility.Logging;
 
 namespace ClassicUO.Game.Managers.Trainer;
 
@@ -101,7 +102,11 @@ internal static class BlacksmithTrainer
     private enum BetaStep { Armor, Plate, OpenMaterials, SelectMaterial, Craft }
     private static bool _beta;
     private static BetaStep _betaStep;
-    private static uint _betaGumpId;
+    private readonly record struct BetaButton(int X, int Y, int Page, int Id, bool Replies, int ToPage);
+    private static World? _betaWorld;
+    private static Gump? _betaGump;
+    private static BetaButton[] _betaButtons = [];
+    private static string? _betaLastGump;
     private static readonly HashSet<string> SeenBetaPages = new(StringComparer.OrdinalIgnoreCase);
     private static Recipe? _pending;
 
@@ -140,7 +145,8 @@ internal static class BlacksmithTrainer
             TargetManager.NextAutoTarget.Clear();
         ExistingPieces.Clear();
         SeenBetaPages.Clear();
-        _betaGumpId = 0;
+        StopWatchingBetaGumps();
+        _betaLastGump = null;
         _beta = false;
         _recovery = Recovery.None;
         _timedOut = false;
@@ -156,6 +162,8 @@ internal static class BlacksmithTrainer
             Reset();
         else if (Time.Ticks >= _deadline)
         {
+            if (_beta && _recovery == Recovery.None)
+                Log.Warn($"Beta Blacksmithy timed out at {_betaStep}. Last gump: {_betaLastGump ?? "none"}.");
             Pause(world, _recovery == Recovery.None ? "trainer_smith_timeout" : "trainer_smith_recovery_timeout");
         }
         else if (_recovery != Recovery.None && Time.Ticks >= _nextCheck)
@@ -224,35 +232,90 @@ internal static class BlacksmithTrainer
         _deadline = Time.Ticks + 5000;
         _beta = beta;
         _betaStep = BetaStep.Armor;
-        if (!beta)
+        if (beta)
+        {
+            _betaWorld = world;
+            world.ServerGumpReceived += ObserveBetaGump;
+        }
+        else
         {
             TargetManager.SetAutoTarget(_stack, TargetType.Neutral, true, 3000);
             _cursorExpiry = TargetManager.NextAutoTarget.ExpiresAt;
         }
-        GameActions.DoubleClick(world, toolSerial);
+        GameActions.DoubleClick(world, toolSerial, ignoreQueue: beta);
         return true;
     }
 
     private static bool IsBetaGump(World world, Gump gump) =>
         gump.World == world && gump.IsFromServer && !gump.IsDisposed;
 
-    private static IEnumerable<Button> BetaButtons(Gump gump) =>
-        gump.FindControls<Button>().Where(button => button.Page == 0 || button.Page == Math.Max(gump.ActivePage, 1));
+    private static void StopWatchingBetaGumps()
+    {
+        if (_betaWorld != null)
+            _betaWorld.ServerGumpReceived -= ObserveBetaGump;
+        _betaWorld = null;
+        _betaGump = null;
+        _betaButtons = [];
+    }
+
+    private static void ObserveBetaGump(Gump gump, string[] text)
+    {
+        if (_betaWorld is not { } world || !IsBetaGump(world, gump))
+            return;
+
+        // PacketGumpText has the text lines joined with newlines, then the layout commands.
+        // The raw layout includes buttons even if their artwork could not be loaded.
+        int layoutStart = text.Sum(line => line?.Length ?? 0) + Math.Max(0, text.Length - 1);
+        BetaButton[] buttons = ReadBetaButtons(gump.PacketGumpText[layoutStart..]).ToArray();
+        _betaLastGump = $"0x{gump.ServerSerial:X8}, reply buttons [{string.Join(", ", buttons.Where(button => button.Replies).Select(button => button.Id).Distinct().Take(24))}]";
+
+        bool expected = _betaStep == BetaStep.SelectMaterial
+            ? text.Any(line => line?.Contains("Choose a Material", StringComparison.OrdinalIgnoreCase) == true)
+                || text.Any(line => line?.Contains(" Ingot", StringComparison.OrdinalIgnoreCase) == true)
+            : buttons.Any(button => button.Replies && button.Id == ExpectedBetaButton());
+
+        if (expected)
+        {
+            _betaGump = gump;
+            _betaButtons = buttons;
+        }
+        else if (ReferenceEquals(_betaGump, gump))
+        {
+            _betaGump = null;
+            _betaButtons = [];
+        }
+    }
+
+    private static IEnumerable<BetaButton> ReadBetaButtons(string layout)
+    {
+        int page = 0;
+        foreach (string command in layout.Split('\n'))
+        {
+            string[] parts = command.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (parts.Length >= 2 && parts[0].Equals("page", StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(parts[1], out int nextPage))
+                page = nextPage;
+            else if (parts.Length >= 8 && (parts[0].Equals("button", StringComparison.OrdinalIgnoreCase) ||
+                         parts[0].Equals("buttontileart", StringComparison.OrdinalIgnoreCase)) &&
+                     int.TryParse(parts[1], out int x) && int.TryParse(parts[2], out int y) &&
+                     int.TryParse(parts[5], out int action) && int.TryParse(parts[6], out int destination) &&
+                     int.TryParse(parts[7], out int id))
+                yield return new BetaButton(x, y, page, id, action != 0, destination);
+        }
+    }
+
+    private static int ExpectedBetaButton() => _betaStep switch
+    {
+        BetaStep.Armor => 910008,
+        BetaStep.Plate => 5141,
+        BetaStep.OpenMaterials => 900010,
+        BetaStep.Craft => 900005,
+        _ => 0
+    };
 
     private static void AdvanceBetaGump(World world)
     {
-        if (_betaGumpId == 0)
-        {
-            var candidates = UIManager.Gumps.OfType<Gump>().Where(gump => IsBetaGump(world, gump) &&
-                BetaButtons(gump).Any(button => button.ButtonID == 910008 && button.ButtonAction == ButtonAction.Activate))
-                .Take(2).ToArray();
-            if (candidates.Length != 1)
-                return;
-            _betaGumpId = candidates[0].ServerSerial;
-        }
-
-        var gump = UIManager.GetGumpServer(_betaGumpId);
-        if (gump == null || !IsBetaGump(world, gump))
+        if (_betaGump is not { } gump || !IsBetaGump(world, gump))
             return;
 
         if (_betaStep == BetaStep.SelectMaterial)
@@ -261,17 +324,7 @@ internal static class BlacksmithTrainer
             return;
         }
 
-        int button = _betaStep switch
-        {
-            BetaStep.Armor => 910008,
-            BetaStep.Plate => 5141,
-            BetaStep.OpenMaterials => 900010,
-            BetaStep.Craft => 900005,
-            _ => 0
-        };
-        if (!BetaButtons(gump).Any(control => control.ButtonID == button && control.ButtonAction == ButtonAction.Activate))
-            return;
-
+        int button = ExpectedBetaButton();
         if (_betaStep == BetaStep.Craft)
         {
             if (CountMetal(world) < _pending!.Ingots)
@@ -289,6 +342,8 @@ internal static class BlacksmithTrainer
         }
 
         ReplyBeta(world, gump, button);
+        if (_recovery != Recovery.None)
+            StopWatchingBetaGumps();
     }
 
     private static void SelectBetaMaterial(World world, Gump gump)
@@ -310,11 +365,11 @@ internal static class BlacksmithTrainer
             label.Text.Equals(material, StringComparison.OrdinalIgnoreCase));
 
         var button = choice.Control == null ? null : MatchingBetaButton(gump, choice.Control);
-        if (button is { ButtonAction: ButtonAction.Activate })
+        if (button is { Replies: true } materialButton)
         {
             _betaStep = BetaStep.Craft;
             _deadline = Time.Ticks + 5000;
-            ReplyBeta(world, gump, button.ButtonID);
+            ReplyBeta(world, gump, materialButton.Id);
             return;
         }
 
@@ -324,29 +379,33 @@ internal static class BlacksmithTrainer
 
         var next = labels.FirstOrDefault(label => label.Text.Equals("Next Page", StringComparison.OrdinalIgnoreCase));
         var nextButton = next.Control == null ? null : MatchingBetaButton(gump, next.Control);
-        if (nextButton == null || !SeenBetaPages.Add(firstMetal.Text))
+        if (nextButton is not { } pageButton || !SeenBetaPages.Add(firstMetal.Text))
         {
             Pause(world, "trainer_smith_beta_material");
             return;
         }
 
         _deadline = Time.Ticks + 5000;
-        if (nextButton.ButtonAction == ButtonAction.SwitchPage)
-            gump.ChangePage(nextButton.ToPage);
+        if (pageButton.Replies)
+            ReplyBeta(world, gump, pageButton.Id);
         else
-            ReplyBeta(world, gump, nextButton.ButtonID);
+            gump.ChangePage(pageButton.ToPage);
     }
 
-    private static Button? MatchingBetaButton(Gump gump, Control label)
+    private static BetaButton? MatchingBetaButton(Gump gump, Control label)
     {
         double scale = ProfileManager.CurrentProfile?.ServerGumpScale ?? 1;
-        return BetaButtons(gump).Where(button => button.X < label.X && label.X - button.X <= 65 * scale &&
-            Math.Abs(button.Y - label.Y) <= 10 * scale)
-            .MinBy(button => Math.Abs(button.Y - label.Y) * 65 + label.X - button.X);
+        double x = label.X / scale, y = label.Y / scale;
+        return _betaButtons.Where(button => (button.Page == 0 || button.Page == Math.Max(gump.ActivePage, 1)) &&
+                 button.X < x && x - button.X <= 65 && Math.Abs(button.Y - y) <= 10)
+            .OrderBy(button => Math.Abs(button.Y - y) * 65 + x - button.X)
+            .Select(button => (BetaButton?)button).FirstOrDefault();
     }
 
     private static void ReplyBeta(World world, Gump gump, int button)
     {
+        _betaGump = null;
+        _betaButtons = [];
         GameActions.ReplyGump(world, gump.LocalSerial, gump.ServerSerial, button);
         gump.Dispose();
     }
