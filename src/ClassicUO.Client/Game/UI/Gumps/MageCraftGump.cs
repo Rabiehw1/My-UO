@@ -13,9 +13,9 @@ namespace ClassicUO.Game.UI.Gumps;
 
 internal sealed class MageCraftGump : Gump
 {
-    private const int PanelWidth = 445;
-    private const int PanelHeight = 442;
-    private const int RowHeight = 25;
+    private const int PanelWidth = 510;
+    private const int PanelHeight = 489;
+    private const int RowHeight = 38;
     private static readonly Color Bronze = new(125, 93, 55);
     private static readonly Color Gold = new(190, 145, 85);
     private static readonly Color Cream = new(242, 220, 183);
@@ -49,17 +49,18 @@ internal sealed class MageCraftGump : Gump
             foreach (int cornerY in new[] { 7, PanelHeight - 11 })
                 Add(Fill(cornerX, cornerY, 4, 4, Gold));
 
-        Add(Caption("Mage Craft", 97, 11, 251, 31, center: true));
-        Add(Fill(22, 28, 87, 1, Bronze));
-        Add(Fill(336, 28, 87, 1, Bronze));
-        Add(Fill(17, 48, 411, 1, Divider));
-        Add(Caption("Recipe", 22, 53, 240, 17));
-        Add(Caption("Skill", 298, 53, 39, 17, center: true));
-        Add(Caption("Quantity", 345, 53, 64, 17, center: true));
+        Add(Caption("Mage Craft", 129, 11, 251, 31, center: true));
+        Add(Fill(22, 28, 107, 1, Bronze));
+        Add(Fill(381, 28, 107, 1, Bronze));
+        var craft = world.MageCraft;
+        Add(Fill(17, 52, 476, 1, Divider));
+        Add(Caption("Recipe", 22, 61, 270, 17));
+        Add(Caption("Skill", 345, 61, 42, 17, center: true));
+        Add(Caption("Quantity", 418, 61, 63, 17, center: true));
 
-        Add(Fill(17, 76, 411, 292, new Color(15, 14, 13)));
-        Add(new Trim(17, 76, 411, 292, Bronze));
-        var scroll = new ModernScrollArea(19, 78, 407, 288)
+        Add(Fill(17, 85, 476, 328, new Color(15, 14, 13)));
+        Add(new Trim(17, 85, 476, 328, Bronze));
+        var scroll = new ModernScrollArea(19, 87, 472, 324)
         {
             TrackColor = new Color(35, 29, 23),
             ThumbColor = Bronze,
@@ -70,7 +71,8 @@ internal sealed class MageCraftGump : Gump
             ButtonPressedColor = Gold,
             ArrowColor = Cream
         };
-        var contents = new DataBox(0, 0, 395, 1) { WantUpdateSize = true };
+
+        var contents = new DataBox(0, 0, 460, 1) { WantUpdateSize = true };
         scroll.Add(contents);
         Add(scroll);
 
@@ -81,35 +83,35 @@ internal sealed class MageCraftGump : Gump
             if (group != recipe.Tool)
             {
                 group = recipe.Tool;
-                contents.Add(Fill(0, y, 393, 25, new Color(57, 47, 35)));
+                contents.Add(Fill(0, y, 458, 25, new Color(57, 47, 35)));
                 contents.Add(Caption(MageCraft.ToolName(recipe.Tool), 12, y + 2, 374, 18));
                 y += 25;
             }
 
-            contents.Add(Fill(0, y, 393, RowHeight, new Color(23, 21, 19)));
-            contents.Add(Fill(0, y + RowHeight - 1, 393, 1, new Color(45, 39, 32)));
+            contents.Add(Fill(0, y, 458, RowHeight, new Color(23, 21, 19)));
+            contents.Add(Fill(0, y + RowHeight - 1, 458, 1, new Color(45, 39, 32)));
             AddRecipeIcon(contents, recipe, y);
-            var label = Caption(recipe.Name, 35, y + 3, 236, 17);
+            var label = Caption(recipe.Name, 49, y + 9, 270, 17);
             label.AcceptMouseInput = true;
             string materials = recipe.Tool == MageCraftTool.Mortar ? $"{recipe.Materials}, 1 empty bottle" : recipe.Materials;
             label.SetTooltip(materials);
             contents.Add(label);
-            contents.Add(Caption(recipe.Skill.ToString(), 280, y + 3, 36, 17, center: true));
+            contents.Add(Caption(recipe.Skill.ToString(), 326, y + 9, 42, 17, center: true));
 
-            contents.Add(Fill(329, y + 2, 54, 21, new Color(11, 10, 9)));
-            contents.Add(new Trim(329, y + 2, 54, 21, Bronze));
+            contents.Add(Fill(403, y + 7, 54, 24, new Color(11, 10, 9)));
+            contents.Add(new Trim(403, y + 7, 54, 24, Bronze));
             var quantity = new StbTextBox(1, max_char_count: 4, maxWidth: 46, isunicode: false, hue: 0x0386)
-                { X = 333, Y = y + 3, Width = 46, Height = 19, NumbersOnly = true };
+                { X = 407, Y = y + 9, Width = 46, Height = 19, NumbersOnly = true };
             contents.Add(quantity);
             _rows.Add((recipe, quantity));
             y += RowHeight;
         }
 
-        Add(Fill(17, 378, 411, 1, Divider));
-        Add(_start = new CraftButton(245, "Craft", Start, primary: true));
-        Add(_stop = new CraftButton(339, "Stop", world.MageCraft.Cancel, primary: false));
+        Add(Fill(17, 423, 476, 1, Divider));
+        Add(_start = new CraftButton(310, 435, 88, 34, "Craft", Start, primary: true));
+        Add(_stop = new CraftButton(404, 435, 88, 34, "Stop", craft.Cancel));
         _stop.IsEnabled = false;
-        _status = Caption("", 20, 385, 215, 15);
+        _status = Caption("", 20, 432, 280, 15);
         _status.MultiLine = true;
         Add(_status);
     }
@@ -158,10 +160,10 @@ internal sealed class MageCraftGump : Gump
         if (icon.IsDisposed)
             return;
 
-        double scale = System.Math.Min(1.0, 21.0 / System.Math.Max(icon.Width, icon.Height));
+        double scale = 32.0 / Math.Max(icon.Width, icon.Height);
         icon.ApplyScale(scale);
-        icon.X = 6 + (23 - icon.Width) / 2;
-        icon.Y = y + (25 - icon.Height) / 2;
+        icon.X = 6 + (35 - icon.Width) / 2;
+        icon.Y = y + (RowHeight - icon.Height) / 2;
         contents.Add(icon);
     }
 
@@ -189,16 +191,16 @@ internal sealed class MageCraftGump : Gump
         private readonly TextBox _label;
         private readonly Action _click;
 
-        internal CraftButton(int x, string title, Action click, bool primary)
+        internal CraftButton(int x, int y, int width, int height, string title, Action click, bool primary = false)
         {
             X = x;
-            Y = 388;
-            Width = 88;
-            Height = 34;
+            Y = y;
+            Width = width;
+            Height = height;
             WantUpdateSize = false;
             _primary = primary;
             _click = click;
-            Add(_label = Caption(title, 0, 5, Width, 21, center: true));
+            Add(_label = Caption(title, 0, height >= 34 ? 5 : 3, Width, height >= 34 ? 21 : 16, center: true));
         }
 
         public override void OnMouseUp(int x, int y, MouseButtonType button)

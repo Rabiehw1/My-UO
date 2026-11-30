@@ -1,0 +1,78 @@
+#nullable enable
+using System;
+using System.Linq;
+using System.Net;
+using System.Text.RegularExpressions;
+using ClassicUO.Configuration;
+using ClassicUO.Game.UI.Controls;
+using ClassicUO.Game.UI.Gumps;
+
+namespace ClassicUO.Game.Managers;
+
+internal static class MageCraftMenu
+{
+    internal static bool IsCraftPrompt(string? text) =>
+        text != null && (text.Contains("alchemy", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("what would you like to make", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("choose a potion", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("select a potion", StringComparison.OrdinalIgnoreCase));
+
+    internal static bool MatchesChoice(MageCraftRecipe recipe, string text)
+    {
+        // Menu rows can include the skill or material cost after the displayed recipe.
+        string plain = Regex.Replace(WebUtility.HtmlDecode(text), "<[^>]*>", " ");
+        string name = Regex.Replace(plain, @"(?:\s*\(\s*\d+(?:\.\d+)?\s*(?:%|skill|regs?|reagents?)?\s*\)|\s+(?:requires|costs?|[-–])\s+\d.*)\s*$",
+            "", RegexOptions.IgnoreCase).Trim();
+        if (recipe.Matches(name))
+            return true;
+        if (recipe.Tool != MageCraftTool.Mortar)
+            return false;
+
+        // Some reagent menus show only the strength, since the selected reagent already determines the family.
+        string tier = MageCraftRecipe.Normalize(name);
+        if (tier.Length == 0 && Regex.IsMatch(name, @"^normal(?:\s+potion)?$", RegexOptions.IgnoreCase))
+            tier = "regular";
+        return tier switch
+        {
+            "lesser" => recipe.Name.StartsWith("Lesser ", StringComparison.Ordinal),
+            "greater" => recipe.Name.StartsWith("Greater ", StringComparison.Ordinal),
+            "deadly" => recipe.Name == "Deadly Poison",
+            "full" or "total" => recipe.Name == "Full Refresh",
+            "standard" or "regular" => recipe.Name is "Heal" or "Poison" or "Explosion" or "Agility" or "Refresh" or "Strength" or "Night Sight" or "Cure",
+            _ => false
+        };
+    }
+
+    internal static int? FindReply(Gump gump, Func<string, bool> matchesLabel)
+    {
+        var buttons = gump.FindControls<Button>()
+            .Where(button => !button.IsDisposed && button.ButtonAction == ButtonAction.Activate && button.ButtonID > 0)
+            .ToArray();
+        double scale = ProfileManager.CurrentProfile?.ServerGumpScale ?? 1;
+        var replies = gump.Children.OfType<Control>()
+            .Select(control => (Control: control, Text: control switch
+            {
+                Label label => label.Text,
+                HtmlControl html => html.Text,
+                _ => null
+            }))
+            .Where(row => row.Text != null && matchesLabel(row.Text))
+            .Select(row =>
+            {
+                var label = row.Control;
+                var adjacent = buttons.Where(button => button.Page == label.Page || button.Page == 0)
+                    .Select(button => (Button: button,
+                        Horizontal: Math.Max(label.X - button.X - button.Width, button.X - label.X - label.Width),
+                        Vertical: Math.Abs((button.Y + button.Height / 2) - (label.Y + label.Height / 2))))
+                    .Where(match => match.Horizontal >= -6 * scale && match.Horizontal <= 64 * scale && match.Vertical <= 10 * scale)
+                    .OrderBy(match => match.Vertical * 3 + Math.Abs(match.Horizontal))
+                    .Take(2).ToArray();
+                if (adjacent.Length == 0 || (adjacent.Length == 2 &&
+                    adjacent[0].Vertical * 3 + Math.Abs(adjacent[0].Horizontal) ==
+                    adjacent[1].Vertical * 3 + Math.Abs(adjacent[1].Horizontal)))
+                    return (int?)null;
+                return adjacent[0].Button.ButtonID;
+            }).OfType<int>().Distinct().Take(2).ToArray();
+        return replies.Length == 1 ? replies[0] : null;
+    }
+}

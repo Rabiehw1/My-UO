@@ -18,17 +18,26 @@ internal sealed class MageCraft(World world)
     private readonly Queue<(MageCraftRecipe Recipe, int Quantity)> _orders = new();
     private readonly Dictionary<uint, int> _inventory = new();
     private readonly HashSet<uint> _queried = new();
+    private readonly HashSet<uint> _scannedContainers = new();
+    private uint _openingContainer;
+    private long _openDeadline;
+    private Gump? _pendingMenu;
+    private int _pendingButton;
     private Step _step;
     private MageCraftRecipe? _recipe;
     private int _remaining, _made, _requested, _failures;
     private uint _tool, _starter, _player;
     private ushort _outputGraphic, _outputHue;
     private long _deadline, _nextAttempt, _nextResultCheck;
-    private bool _repliedToMenu, _unexpectedOutput;
+    private bool _repliedToMenu, _confirmedMenu, _unexpectedOutput;
     private string? _lastIssue;
 
     internal bool Running => _step != Step.Idle;
     internal string Status { get; private set; } = "Enter the quantities to craft.";
+
+    private bool ToolInReach(Item item, MageCraftTool tool) => !item.IsDestroyed &&
+        (InPack(item) || (tool == MageCraftTool.Spellbook && item.Container == world.Player?.Serial) ||
+         (tool == MageCraftTool.HeatingStand && item.OnGround && item.Distance <= 2));
 
     internal void Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders)
     {
@@ -57,6 +66,8 @@ internal sealed class MageCraft(World world)
         _made = _remaining = 0;
         _requested = _orders.Sum(order => order.Quantity);
         _lastIssue = null;
+        _scannedContainers.Clear();
+        _openingContainer = 0;
         _nextAttempt = 0;
         _step = Step.Ready;
         Status = "Starting craft queue.";
@@ -81,6 +92,19 @@ internal sealed class MageCraft(World world)
             if (Time.Ticks >= _nextAttempt && !TrainerSkillUser.CursorBusy(world))
                 BeginAttempt();
             return;
+        }
+
+        if (_step == Step.Result && _pendingMenu is { } gump)
+        {
+            _pendingMenu = null;
+            if (!gump.IsDisposed)
+            {
+                _confirmedMenu = _repliedToMenu;
+                _repliedToMenu = true;
+                AwaitResult();
+                gump.OnButtonClick(_pendingButton);
+                return;
+            }
         }
 
         if (_step == Step.Result && Time.Ticks >= _nextResultCheck)
@@ -134,33 +158,33 @@ internal sealed class MageCraft(World world)
             return;
         }
 
-        var tool = recipe.Tool switch
+        var tool = world.Items.Values.FirstOrDefault(item => ToolInReach(item, recipe.Tool) && (recipe.Tool switch
         {
-            MageCraftTool.Spellbook => world.Items.Values.FirstOrDefault(item =>
-                (item.Graphic is 0x0EFA or 0x0EFB) && (InPack(item) || item.Container == _player) &&
-                !ShardSpells.ShardSpellCaster.Instance.Settings.BookSerials.ContainsValue(item.Serial)),
-            MageCraftTool.Mortar => supplies.FirstOrDefault(item => item.Graphic == 0x0E9B),
-            _ => supplies.FirstOrDefault(item => HasName(item, "Heating Stand")) ??
-                world.Items.Values.FirstOrDefault(item => item.OnGround && item.Distance <= 2 && HasName(item, "Heating Stand"))
-        };
-        if (tool == null)
+            MageCraftTool.Spellbook => (item.OriginalGraphic is 0x0EFA or 0x0EFB) &&
+                !ShardSpells.ShardSpellCaster.Instance.Settings.BookSerials.ContainsValue(item.Serial),
+            MageCraftTool.Mortar => item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
+            _ => HasName(item, "Heating Stand")
+        }));
+        var starter = supplies.Where(item => recipe.StarterGraphic != 0
+                ? item.OriginalGraphic == recipe.StarterGraphic : HasName(item, recipe.Starter))
+            .OrderByDescending(item => item.Amount).FirstOrDefault();
+        bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => item.OriginalGraphic == 0x0F0E);
+        if (tool == null || starter == null || !hasBottle)
         {
-            Skip($"Missing {ToolName(recipe.Tool)}.");
-            return;
-        }
-        var starter = supplies.FirstOrDefault(item => recipe.StarterGraphic != 0
-            ? item.Graphic == recipe.StarterGraphic : HasName(item, recipe.Starter));
-        if (starter == null || (!scroll && recipe.Tool == MageCraftTool.Mortar && !supplies.Any(item => item.Graphic == 0x0F0E)))
-        {
-            Skip($"Missing supplies ({recipe.Materials}" + (recipe.Tool == MageCraftTool.Mortar ? " and an empty bottle)." : ")."));
+            if (LookInUnopenedBags(supplies))
+                return;
+            Skip(tool == null ? $"Could not find {ToolName(recipe.Tool)}."
+                : starter == null ? scroll ? "Blank scrolls not found." : "Starting reagent not found."
+                : "Empty bottles not found.");
             return;
         }
 
+        _openingContainer = 0;
         _tool = tool.Serial;
         _starter = starter.Serial;
         _outputGraphic = scroll ? (ushort)0x1F4C : (ushort)0; // Recall scroll.
         _outputHue = 0;
-        _repliedToMenu = _unexpectedOutput = false;
+        _repliedToMenu = _confirmedMenu = _unexpectedOutput = false;
         _inventory.Clear();
         _queried.Clear();
         foreach (var item in supplies)
@@ -172,6 +196,37 @@ internal sealed class MageCraft(World world)
             GameActions.UseSkill(23);
         else
             GameActions.DoubleClick(world, _tool, ignoreQueue: true);
+    }
+
+    private bool LookInUnopenedBags(Item[] supplies)
+    {
+        if (_openingContainer != 0)
+        {
+            if (world.Items.Get(_openingContainer) is { Opened: true })
+            {
+                _openingContainer = 0;
+                // The contents can arrive after the open-container packet.
+                _nextAttempt = Time.Ticks + 250;
+                return true;
+            }
+            if (Time.Ticks < _openDeadline)
+                return true;
+            _openingContainer = 0;
+        }
+
+        var bag = new[] { world.Player.Backpack }.Concat(supplies)
+            .FirstOrDefault(item => item is { IsDestroyed: false, Opened: false } &&
+                (item == world.Player.Backpack || item.ItemData.IsContainer) &&
+                !item.IsCorpse && _scannedContainers.Add(item.Serial));
+        if (bag == null)
+            return false;
+
+        _openingContainer = bag.Serial;
+        _openDeadline = Time.Ticks + 2500;
+        _nextAttempt = Time.Ticks + 250;
+        Status = "Checking your backpack and nested bags.";
+        GameActions.DoubleClick(world, bag.Serial, ignoreQueue: true);
+        return true;
     }
 
     internal bool TryCursor(CursorTarget cursor, TargetType type)
@@ -202,49 +257,68 @@ internal sealed class MageCraft(World world)
 
     internal bool TryMenu(uint serial, ushort id, string title, int count, StackDataReader entries)
     {
-        if (!CanReply || (serial != _tool && serial != _starter &&
-            !title.Contains("what would you like to make", StringComparison.OrdinalIgnoreCase)))
+        if (!CanReply || (serial != _tool && serial != _starter && serial != _player &&
+            !MageCraftMenu.IsCraftPrompt(title)))
             return false;
+
+        int selected = 0;
+        ushort selectedGraphic = 0, selectedHue = 0;
         bool gray = false;
         for (int index = 1; index <= count; index++)
         {
             ushort graphic = entries.ReadUInt16BE(), hue = entries.ReadUInt16BE();
             if (index == 1)
                 gray = graphic == 0;
-            if (!_recipe!.Matches(entries.ReadASCII(entries.ReadUInt8())))
+            if (!MageCraftMenu.MatchesChoice(_recipe!, entries.ReadASCII(entries.ReadUInt8())))
                 continue;
-            if (!gray && graphic != 0)
-                (_outputGraphic, _outputHue) = (graphic, hue);
-            _repliedToMenu = true;
-            AwaitResult();
-            if (gray)
-                AsyncNetClient.Socket.Send_GrayMenuResponse(serial, id, (ushort)index);
-            else
-                AsyncNetClient.Socket.Send_MenuResponse(serial, id, (ushort)index, graphic, hue);
-            return true;
+            if (selected != 0)
+                return false;
+            (selected, selectedGraphic, selectedHue) = (index, graphic, hue);
         }
-        return false;
+        if (selected == 0)
+        {
+            Status = $"Menu did not offer an unambiguous {_recipe!.Name} choice.";
+            return false;
+        }
+
+        if (!gray && selectedGraphic != 0)
+            (_outputGraphic, _outputHue) = (selectedGraphic, selectedHue);
+        _repliedToMenu = true;
+        AwaitResult();
+        if (gray)
+            AsyncNetClient.Socket.Send_GrayMenuResponse(serial, id, (ushort)selected);
+        else
+            AsyncNetClient.Socket.Send_MenuResponse(serial, id, (ushort)selected, selectedGraphic, selectedHue);
+        return true;
     }
 
-    private bool CanReply => _step == Step.Result && !_repliedToMenu && Time.Ticks < _deadline;
+    private bool CanReply => _step == Step.Result && !_repliedToMenu && _pendingMenu == null && Time.Ticks < _deadline;
 
     private void OnGump(Gump gump, string[] text)
     {
-        if (!CanReply || gump.World != world || !gump.IsFromServer)
-            return;
-        var recipe = _recipe!;
-        bool owned = gump.LocalSerial == _tool || gump.LocalSerial == _starter || gump.LocalSerial == _player;
-        if (!owned && (recipe.Tool == MageCraftTool.Spellbook || !text.Any(line =>
-            line != null && (line.Contains("alchemy", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("potion", StringComparison.OrdinalIgnoreCase)))))
+        if (_step != Step.Result || _pendingMenu != null || _confirmedMenu || Time.Ticks >= _deadline ||
+            gump.World != world || !gump.IsFromServer)
             return;
 
-        var buttons = gump.FindControls<Button>().Where(button => button.ButtonAction == ButtonAction.Activate).ToArray();
-        if (InscriptionTrainer.FindLabeledButton(gump, buttons, recipe.Matches) is not int id)
+        MageCraftRecipe recipe = _recipe!;
+        bool owned = gump.LocalSerial == _tool || gump.LocalSerial == _starter || gump.LocalSerial == _player;
+        if (!owned && (recipe.Tool == MageCraftTool.Spellbook || !text.Any(MageCraftMenu.IsCraftPrompt)))
             return;
-        _repliedToMenu = true;
-        AwaitResult();
-        gump.OnButtonClick(id);
+
+        // A recipe may craft immediately or open a second dialog with a confirmation button.
+        int? button = _repliedToMenu
+            ? text.Any(recipe.Matches)
+                ? MageCraftMenu.FindReply(gump, label => MageCraftRecipe.Normalize(label) is "make now" or "craft")
+                : null
+            : MageCraftMenu.FindReply(gump, label => MageCraftMenu.MatchesChoice(recipe, label));
+        if (button is not int id)
+        {
+            if (!_repliedToMenu)
+                Status = $"Menu did not offer an unambiguous {recipe.Name} choice.";
+            return;
+        }
+        _pendingMenu = gump;
+        _pendingButton = id;
     }
 
     private int CountNewOutput()
@@ -274,15 +348,16 @@ internal sealed class MageCraft(World world)
         return produced;
     }
 
-    private bool InPack(Item item) => !item.IsDestroyed && world.Player.Backpack is { } pack &&
+    private bool InPack(Item item) => !item.IsDestroyed && world.Player?.Backpack is { } pack &&
         item.BackpackOrRootContainer == pack.Serial;
 
-    private static bool HasName(Item item, string name)
+    private bool HasName(Item item, string name)
     {
         string key = MageCraftRecipe.Normalize(name);
-        return key.Length > 0 && (MageCraftRecipe.Normalize(item.Name) == key ||
-            MageCraftRecipe.Normalize(item.OPLName) == key || MageCraftRecipe.Normalize(item.CustomName) == key ||
-            MageCraftRecipe.Normalize(Utility.StringHelper.GetPluralAdjustedString(item.ItemData.Name, false)) == key);
+        bool Matches(string? candidate) => MageCraftRecipe.Normalize(candidate) == key;
+        return key.Length > 0 && (Matches(item.Name) || Matches(item.OPLName) || Matches(item.CustomName) ||
+            Matches(Utility.StringHelper.GetPluralAdjustedString(item.ItemData.Name, false)) ||
+            (world.OPL.TryGetNameAndData(item.Serial, out string propertyName, out _) && Matches(propertyName)));
     }
 
     private bool HasRecipeName(Item item, MageCraftRecipe recipe) =>
@@ -318,6 +393,7 @@ internal sealed class MageCraft(World world)
 
     private void NextAttempt()
     {
+        _pendingMenu = null;
         _step = Step.Ready;
         _nextAttempt = Time.Ticks + 1000;
     }
@@ -328,6 +404,7 @@ internal sealed class MageCraft(World world)
         _step = Step.Idle;
         _recipe = null;
         _orders.Clear();
+        _pendingMenu = null;
         _inventory.Clear();
         _queried.Clear();
         Status = status;
