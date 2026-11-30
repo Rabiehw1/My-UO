@@ -379,7 +379,7 @@ internal static class BlacksmithTrainer
         }
         else
         {
-            _betaStep = _betaStep == BetaStep.Plate && _reuseBetaMaterial ? BetaStep.Craft : _betaStep + 1;
+            _betaStep++;
             _deadline = Time.Ticks + 5000;
         }
 
@@ -420,6 +420,12 @@ internal static class BlacksmithTrainer
             }
             SeenBetaPages[_betaPage] = pageIdentity;
 
+            // The shard resets the selected material after a craft. Re-select the cached
+            // metal as soon as its row appears, while still reading the current button ID.
+            if (_reuseBetaMaterial && _betaStock is { } cached &&
+                TrySelectBetaMaterial(world, gump, labels, cached.Hue, cached.Attempts))
+                return;
+
             var available = BestBetaMaterial(_betaSkill, _pending!.Ingots, rows);
             if (available is { } candidate && candidate.Rank > _bestBetaRank)
             {
@@ -439,6 +445,8 @@ internal static class BlacksmithTrainer
                 return;
             }
             _returningToBetaMaterial = true;
+            _reuseBetaMaterial = false;
+            _betaStock = null;
         }
 
         if (!SeenBetaPages.TryGetValue(_betaPage, out string? scannedPage) || scannedPage != pageIdentity)
@@ -453,18 +461,28 @@ internal static class BlacksmithTrainer
             return;
         }
 
-        var choice = labels.FirstOrDefault(label => ReadBetaMaterial(label.Text, _pending!.Ingots)?.Hue == _metalHue);
-        if (choice.Control == null || MatchingBetaButton(gump, choice.Control) is not { Replies: true } materialButton)
-        {
+        if (!TrySelectBetaMaterial(world, gump, labels, _metalHue, int.MaxValue))
             Pause(world, "trainer_smith_beta_material");
-            return;
+    }
+
+    private static bool TrySelectBetaMaterial(World world, Gump gump, IEnumerable<(Control Control, string Text)> labels,
+        ushort hue, int attemptLimit)
+    {
+        foreach (var label in labels)
+        {
+            if (ReadBetaMaterial(label.Text, _pending!.Ingots) is not { } selected || selected.Hue != hue ||
+                MatchingBetaButton(gump, label.Control) is not { Replies: true } materialButton)
+                continue;
+
+            _metalHue = hue;
+            _betaStock = new BetaStock(_tool, hue, HighestEligibleBetaRank(_betaSkill), Math.Min(selected.Attempts, attemptLimit));
+            _betaStep = BetaStep.Craft;
+            _deadline = Time.Ticks + 5000;
+            ReplyBeta(world, gump, materialButton.Id);
+            return true;
         }
 
-        var selected = ReadBetaMaterial(choice.Text, _pending!.Ingots)!.Value;
-        _betaStock = new BetaStock(_tool, selected.Hue, HighestEligibleBetaRank(_betaSkill), selected.Attempts);
-        _betaStep = BetaStep.Craft;
-        _deadline = Time.Ticks + 5000;
-        ReplyBeta(world, gump, materialButton.Id);
+        return false;
     }
 
     internal static (ushort Hue, int Rank, int Attempts)? BestBetaMaterial(int skill, int ingots, IEnumerable<string> rows)
