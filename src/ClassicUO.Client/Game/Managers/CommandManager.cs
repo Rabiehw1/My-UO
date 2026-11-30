@@ -32,6 +32,7 @@ namespace ClassicUO.Game.Managers
         public void Initialize()
         {
             Register("sb", (s)=>ScriptBrowser.Show());
+            Register("magecraft", _ => MageCraftGump.Open(_world));
 
             Register("updateapi", (s) =>
             {

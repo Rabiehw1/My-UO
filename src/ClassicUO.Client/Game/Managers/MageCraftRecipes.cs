@@ -1,0 +1,84 @@
+#nullable enable
+using System;
+using System.Linq;
+using System.Net;
+using System.Text.RegularExpressions;
+
+namespace ClassicUO.Game.Managers;
+
+internal enum MageCraftTool { Spellbook, Mortar, HeatingStand }
+
+internal sealed record MageCraftRecipe(string Name, MageCraftTool Tool, int Skill, string Materials,
+    ushort StarterGraphic, string Starter, params string[] AlternateNames)
+{
+    private readonly string[] _names = new[] { Name }.Concat(AlternateNames).Select(Normalize).ToArray();
+
+    internal bool Matches(string? text) => _names.Contains(Normalize(text), StringComparer.Ordinal);
+
+    internal static string Normalize(string? text)
+    {
+        string plain = Regex.Replace(WebUtility.HtmlDecode(text ?? ""), "<[^>]*>", " ").ToLowerInvariant();
+        plain = Regex.Replace(plain, @"^\s*\d+\s+", "");
+        plain = plain.Replace("night sight", "nightsight").Replace("elixer", "elixir")
+            .Replace("dragons blood", "dragon blood").Replace("dragon's blood", "dragon blood")
+            .Replace("wyrm's heart", "wyrm heart").Replace("batwing", "bat wing");
+        return string.Join(" ", Regex.Split(plain, "[^a-z0-9]+")
+            .Where(word => word is not ("" or "a" or "an" or "the" or "potion" or "potions" or "scroll" or "scrolls" or "normal"))
+            .Order(StringComparer.Ordinal));
+    }
+}
+
+internal static class MageCraftRecipes
+{
+    // Zuluhotel Omega Info Vault: skills/alchemy and skills/inscription.
+    // The listed material amounts are before the shard's mage specialization discounts.
+    internal static readonly MageCraftRecipe[] All =
+    [
+        new("Recall scroll", MageCraftTool.Spellbook, 60, "1 blank scroll; Recall in a Magery spellbook", 0x0EF3, "", "Recall"),
+        Mortar("Lesser Heal", 14, 0x0F85, "1 Ginseng"),
+        Mortar("Heal", 60, 0x0F85, "4 Ginseng"),
+        Mortar("Greater Heal", 85, 0x0F85, "9 Ginseng"),
+        Mortar("Lesser Poison", 15, 0x0F88, "1 Nightshade"),
+        Mortar("Poison", 50, 0x0F88, "4 Nightshade"),
+        Mortar("Greater Poison", 90, 0x0F88, "12 Nightshade"),
+        Mortar("Deadly Poison", 100, 0x0F88, "15 Nightshade"),
+        Mortar("Lesser Explosion", 25, 0x0F8C, "3 Sulphurous Ash"),
+        Mortar("Explosion", 70, 0x0F8C, "6 Sulphurous Ash"),
+        Mortar("Greater Explosion", 90, 0x0F8C, "20 Sulphurous Ash"),
+        Mortar("Lesser Agility", 10, 0x0F7B, "1 Blood Moss"),
+        Mortar("Agility", 30, 0x0F7B, "3 Blood Moss"),
+        Mortar("Greater Agility", 70, 0x0F7B, "9 Blood Moss"),
+        Mortar("Refresh", 10, 0x0F7A, "1 Black Pearl"),
+        Mortar("Full Refresh", 50, 0x0F7A, "9 Black Pearl", "Total Refresh"),
+        Mortar("Lesser Strength", 10, 0x0F86, "1 Mandrake Root"),
+        Mortar("Strength", 30, 0x0F86, "3 Mandrake Root"),
+        Mortar("Greater Strength", 70, 0x0F86, "7 Mandrake Root"),
+        Mortar("Night Sight", 10, 0x0F8D, "3 Spider Silk"),
+        Mortar("Lesser Cure", 15, 0x0F84, "1 Garlic"),
+        Mortar("Cure", 50, 0x0F84, "4 Garlic"),
+        Mortar("Greater Cure", 90, 0x0F84, "9 Garlic"),
+        Pagan("Invisibility", 90, "Executioner's Cap", "1 Night Sight potion, 3 Executioner's Cap"),
+        Pagan("Phandel's Fine Intellect", 30, "Fertile Dirt", "1 Fertile Dirt, 1 Volcanic Ash"),
+        Pagan("Phandel's Fabulous Intellect", 60, "Fertile Dirt", "2 Fertile Dirt, 3 Volcanic Ash"),
+        Pagan("Phandel's Fantastic Intellect", 80, "Fertile Dirt", "5 Fertile Dirt, 7 Volcanic Ash"),
+        Pagan("Lesser Mego Invulnerability", 30, "Serpent Scale", "1 Serpent Scale, 1 Ginseng"),
+        Pagan("Mego Invulnerability", 50, "Serpent Scale", "4 Serpent Scale, 3 Ginseng"),
+        Pagan("Greater Mego Invulnerability", 80, "Serpent Scale", "6 Serpent Scale, 5 Ginseng"),
+        Pagan("Grand Mage Refresh Elixir", 130, "Blackmoor", "15 Blackmoor, 3 Amethyst"),
+        Pagan("Homeric Might", 40, "Dragon Blood", "1 Dragon Blood, 1 Greater Strength potion"),
+        Pagan("Greater Homeric Might", 75, "Dragon Blood", "4 Dragon Blood, 1 Greater Strength potion"),
+        Pagan("Tamla Heal", 115, "Wyrm Heart", "1 Greater Heal potion, 3 Wyrm Heart, 2 Dragon Blood, 3 Star Sapphire"),
+        Pagan("Taint's Minor Transmutation", 70, "Fertile Dirt", "2 Fertile Dirt, 3 Deadwood"),
+        Pagan("Taint's Major Transmutation", 90, "Fertile Dirt", "5 Fertile Dirt, 3 Deadwood"),
+        Pagan("Totem", 130, "Bat Wing", "2 Bat Wings, 5 Demon Bones, 6 Troll Hides"),
+        Pagan("Elixir", 125, "Diamond", "1 Diamond, 1 Wyrm Heart"),
+        Pagan("Dispel", 107, "Pumice", "4 Pumice, 1 Pig Iron, 2 Obsidian"),
+        Pagan("Rebirth", 140, "Elixir", "1 Elixir, 2 Tamla Heal potions, 50 Bones, 50 Vials of Blood")
+    ];
+
+    private static MageCraftRecipe Mortar(string name, int skill, ushort reagent, string materials, params string[] aliases) =>
+        new(name, MageCraftTool.Mortar, skill, materials, reagent, "", aliases);
+
+    private static MageCraftRecipe Pagan(string name, int skill, string starter, string materials) =>
+        new(name, MageCraftTool.HeatingStand, skill, materials, 0, starter);
+}

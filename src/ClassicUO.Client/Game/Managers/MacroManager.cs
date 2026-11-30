@@ -115,6 +115,7 @@ namespace ClassicUO.Game.Managers
 
                 Clear();
                 CreateDefaultMacros();
+                EnsureMageCraftMacro();
                 Save();
 
                 return;
@@ -147,6 +148,22 @@ namespace ClassicUO.Game.Managers
                     PushToBack(macro);
                 }
             }
+
+            if (EnsureMageCraftMacro())
+                Save();
+        }
+
+        private bool EnsureMageCraftMacro()
+        {
+            const string name = "Mage Craft";
+            if (GetAllMacros().Any(macro => string.Equals(macro.Name, name, StringComparison.OrdinalIgnoreCase)))
+                return false;
+
+            PushToBack(new Macro(name)
+            {
+                Items = new MacroObjectString(MacroType.ClientCommand, MacroSubType.MSC_NONE, "magecraft")
+            });
+            return true;
         }
 
         public void Save(string path = null)

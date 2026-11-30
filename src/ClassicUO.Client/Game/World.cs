@@ -27,6 +27,9 @@ namespace ClassicUO.Game
         public static World Instance { get; private set; }
         public static HashSet<EnhancedPacketDisabledFeaturesEnum> DisabledFeatures = new();
 
+        private MageCraft _mageCraft;
+        internal MageCraft MageCraft => _mageCraft ??= new MageCraft(this);
+
         internal event Action<Gump, string[]> ServerGumpReceived;
 
         internal void OnServerGumpReceived(Gump gump, string[] text) => ServerGumpReceived?.Invoke(gump, text);
@@ -1097,6 +1100,7 @@ namespace ClassicUO.Game
 
         public void Clear()
         {
+            _mageCraft?.Cancel();
             MapSightings.Clear();
             foreach (Mobile mobile in Mobiles.Values)
             {

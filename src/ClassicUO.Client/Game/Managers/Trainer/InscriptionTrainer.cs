@@ -208,13 +208,16 @@ internal static class InscriptionTrainer
         }
     }
 
-    private static int? FindLabeledButton(Gump gump, Button[] buttons, string name)
+    private static int? FindLabeledButton(Gump gump, Button[] buttons, string name) =>
+        FindLabeledButton(gump, buttons, text => text.Equals(name, StringComparison.OrdinalIgnoreCase));
+
+    internal static int? FindLabeledButton(Gump gump, Button[] buttons, Func<string, bool> matches)
     {
         foreach (var label in gump.Children.OfType<Control>())
         {
             string? raw = label switch { Label l => l.Text, HtmlControl h => h.Text, _ => null };
-            if (raw == null || !WebUtility.HtmlDecode(RegexHelper.GetRegex("<[^>]*>").Replace(raw, "")).Trim()
-                .Equals(name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (raw == null || !matches(WebUtility.HtmlDecode(RegexHelper.GetRegex("<[^>]*>").Replace(raw, "")).Trim()))
+                continue;
             var adjacent = buttons.Where(b => b.Page == label.Page && b.X <= label.X &&
                 label.X - (b.X + b.Width) is >= -4 and <= 24 && Math.Abs(b.Y - label.Y) <= 8).ToArray();
             if (adjacent.Length == 1) return adjacent[0].ButtonID;

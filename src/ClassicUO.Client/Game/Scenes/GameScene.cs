@@ -1178,6 +1178,7 @@ namespace ClassicUO.Game.Scenes
             }
 
             WeaponSwitch.Update(_world);
+            _world.MageCraft.Update();
             Managers.Trainer.TrainerManager.Instance.Update();
             AutoLootManager.Instance.Update();
             ScavengerManager.Instance.Update();
