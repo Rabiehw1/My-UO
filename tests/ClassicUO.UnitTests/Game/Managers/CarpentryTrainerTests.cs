@@ -20,4 +20,17 @@ public class CarpentryTrainerTests
     [InlineData(1500, 0xFFFF, 10, -1)]
     public void RanksMeasuredWoodOnlyWhenSkillAndStockQualify(int skill, int hue, int amount, int rank) =>
         Assert.Equal(rank, PracticeTrainer.BlackStaffRank(skill, (ushort)hue, amount));
+    [Theory]
+    [InlineData("Sun (10000)", "Sun", 10000)]
+    [InlineData("Silver Leaf (10000)", "Silverleaf", 10000)]
+    [InlineData("Stormteal (10000)", "Storm Teal", 10000)]
+    [InlineData("Doom (9991)", "Doom", 9991)]
+    [InlineData("Cherry Log (10,000)", "Cherry", 10000)]
+    [InlineData("Logs (30)", "", 30)]
+    [InlineData("Orc Hide (50)", "Orc", 50)]
+    public void ParsesBetaMaterialNamesWithOrWithoutItemSuffix(string row, string name, int count)
+    {
+        var material = BetaCraftTrainer.ParseMaterial(row);
+        Assert.Equal((name, count), material);
+    }
 }

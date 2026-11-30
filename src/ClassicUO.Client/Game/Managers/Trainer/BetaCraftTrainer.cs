@@ -26,7 +26,6 @@ internal static class BetaCraftTrainer
     private static ushort _hue;
     private static bool _returning;
     private static readonly HashSet<string> PausedSkills = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> Scanned = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly Dictionary<string, ushort> Woods = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -104,7 +103,6 @@ internal static class BetaCraftTrainer
         _step = Step.Category;
         _page = _bestPage = 0;
         _returning = false;
-        Scanned.Clear();
     }
 
     private static void OnGump(Gump gump, string[] text)
@@ -186,9 +184,8 @@ internal static class BetaCraftTrainer
 
         if (!_returning)
         {
-            string key = string.Join("|", rows.Select(row => row.Material!.Value.Name));
-            if (Scanned.Count >= 16 || !Scanned.Add(key))
-                return Stop(world, $"The material pages repeated while selecting stock for {recipe.Name}.");
+            if (_page >= 16)
+                return Stop(world, $"Stopped after 16 material pages while selecting stock for {recipe.Name}.");
             foreach (var row in rows)
             {
                 var stock = row.Material!.Value;
@@ -305,12 +302,18 @@ internal static class BetaCraftTrainer
 
     private static string Plain(string? text) => Regex.Replace(System.Net.WebUtility.HtmlDecode(text ?? ""), "<[^>]*>", "").Trim();
 
-    private static (string Name, int Amount)? ParseMaterial(string text)
+    internal static (string Name, int Amount)? ParseMaterial(string text)
     {
-        var match = Regex.Match(Plain(text), @"^(.*?)\b(?:logs?|boards?|hides?|leather)\s*\(([\d,]+)\)$", RegexOptions.IgnoreCase);
+        var match = Regex.Match(Plain(text), @"^(.*?)\s*\(([\d,]+)\)$", RegexOptions.IgnoreCase);
         if (!match.Success || !int.TryParse(match.Groups[2].Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out int amount))
             return null;
-        return (match.Groups[1].Value.Trim(), amount);
+        string name = Regex.Replace(match.Groups[1].Value.Trim(),
+            @"(?:^|\s+)(?:logs?|boards?|wood|hides?|leather)$", "", RegexOptions.IgnoreCase);
+        if (name.Equals("Silver Leaf", StringComparison.OrdinalIgnoreCase))
+            name = "Silverleaf";
+        else if (name.Equals("Stormteal", StringComparison.OrdinalIgnoreCase))
+            name = "Storm Teal";
+        return (name, amount);
     }
 
     private static int ReadDisplayedCost(string text)
