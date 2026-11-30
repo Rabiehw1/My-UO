@@ -107,6 +107,8 @@ internal static class BlacksmithTrainer
     private readonly record struct BetaButton(int X, int Y, int Page, int Id, bool Replies, int ToPage);
     private static World? _betaWorld;
     private static Gump? _betaGump;
+    private static Gump? _betaBeforeHammer;
+    private static Gump? _betaMaterialGump;
     private static BetaButton[] _betaButtons = [];
     private static string? _betaLastGump;
     private static readonly HashSet<string> SeenBetaPages = new(StringComparer.OrdinalIgnoreCase);
@@ -239,6 +241,7 @@ internal static class BlacksmithTrainer
         if (beta)
         {
             _betaWorld = world;
+            _betaBeforeHammer = UIManager.GetGumpServer(player.LastGumpID);
             world.ServerGumpReceived += ObserveBetaGump;
         }
         else
@@ -259,6 +262,8 @@ internal static class BlacksmithTrainer
             _betaWorld.ServerGumpReceived -= ObserveBetaGump;
         _betaWorld = null;
         _betaGump = null;
+        _betaBeforeHammer = null;
+        _betaMaterialGump = null;
         _betaButtons = [];
         _betaReplyAt = 0;
     }
@@ -268,25 +273,20 @@ internal static class BlacksmithTrainer
         if (_betaWorld is not { } world || !IsBetaGump(world, gump))
             return;
 
-        _betaLastGump = $"0x{gump.ServerSerial:X8}";
-        if (_betaStep == BetaStep.SelectMaterial &&
-            !text.Any(line => line?.Contains("Choose a Material", StringComparison.OrdinalIgnoreCase) == true ||
-                              line?.Contains(" Ingot", StringComparison.OrdinalIgnoreCase) == true))
-        {
-            _betaGump = null;
-            _betaButtons = [];
-            return;
-        }
+        if (ReferenceEquals(gump, _betaBeforeHammer))
+            _betaBeforeHammer = null;
 
-        // The recorded replies use the newest server gump. Only the material picker
-        // needs layout data, since its button depends on which metal the trainer selects.
-        _betaGump = gump;
-        _betaReplyAt = Time.Ticks + BetaReplyDelayMs;
-        if (_betaStep == BetaStep.SelectMaterial)
-        {
-            int layoutStart = text.Sum(line => line?.Length ?? 0) + Math.Max(0, text.Length - 1);
-            _betaButtons = ReadBetaButtons(gump.PacketGumpText[layoutStart..]).ToArray();
-        }
+        if (_betaStep != BetaStep.SelectMaterial)
+            return;
+
+        // The chooser needs its layout to resolve the skill-selected material's button.
+        if (!text.Any(line => line?.Contains("Choose a Material", StringComparison.OrdinalIgnoreCase) == true ||
+                              line?.Contains(" Ingot", StringComparison.OrdinalIgnoreCase) == true))
+            return;
+
+        int layoutStart = text.Sum(line => line?.Length ?? 0) + Math.Max(0, text.Length - 1);
+        _betaButtons = ReadBetaButtons(gump.PacketGumpText[layoutStart..]).ToArray();
+        _betaMaterialGump = gump;
     }
 
     private static IEnumerable<BetaButton> ReadBetaButtons(string layout)
@@ -318,13 +318,24 @@ internal static class BlacksmithTrainer
 
     private static void AdvanceBetaGump(World world)
     {
-        if (_betaGump is not { } gump || !IsBetaGump(world, gump) || Time.Ticks < _betaReplyAt ||
-            !ReferenceEquals(gump, UIManager.GetGumpServer(world.Player!.LastGumpID)))
+        // Same source as HasGump() and ReplyGump() with no explicit gump ID.
+        Gump? gump = UIManager.GetGumpServer(world.Player!.LastGumpID);
+        if (gump == null || !IsBetaGump(world, gump) || ReferenceEquals(gump, _betaBeforeHammer))
+            return;
+
+        if (!ReferenceEquals(gump, _betaGump))
+        {
+            _betaGump = gump;
+            _betaLastGump = $"0x{gump.ServerSerial:X8}";
+            _betaReplyAt = Time.Ticks + BetaReplyDelayMs;
+        }
+        if (Time.Ticks < _betaReplyAt)
             return;
 
         if (_betaStep == BetaStep.SelectMaterial)
         {
-            SelectBetaMaterial(world, gump);
+            if (ReferenceEquals(gump, _betaMaterialGump))
+                SelectBetaMaterial(world, gump);
             return;
         }
 
@@ -412,6 +423,7 @@ internal static class BlacksmithTrainer
     private static void ReplyBeta(World world, Gump gump, int button)
     {
         _betaGump = null;
+        _betaMaterialGump = null;
         _betaButtons = [];
         Log.TraceDebug($"Beta Blacksmithy replying to gump 0x{gump.ServerSerial:X8}, sender 0x{gump.LocalSerial:X8}, button {button}.");
         GameActions.ReplyGump(world, gump.LocalSerial, gump.ServerSerial, button, [], []);
