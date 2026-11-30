@@ -16,7 +16,7 @@ internal static class TailoringTrainer
     private static Step _step;
     private static readonly HashSet<uint> Existing = new();
     private static Profile? _profile;
-    private static bool _paused, _betaOutput;
+    private static bool _betaOutput;
     private static uint _tool, _leather, _unstitch, _piece, _player;
     private static int _initialAmount;
     private static long _ready, _deadline;
@@ -104,7 +104,7 @@ internal static class TailoringTrainer
 
     internal static bool Begin(World world, uint tool)
     {
-        if (_paused || world.Player.IsDead)
+        if (world.Player.IsDead)
             return false;
         var profile = ProfileManager.CurrentProfile;
         var settings = profile.Trainer;
@@ -167,7 +167,6 @@ internal static class TailoringTrainer
 
     internal static void Reset()
     {
-        _paused = false;
         _betaOutput = false;
         _warning = null;
         _profile = null;
@@ -175,11 +174,10 @@ internal static class TailoringTrainer
         Existing.Clear();
     }
 
-    private static void Pause(World world)
+    private static void DropAttempt(World world)
     {
         Reset();
-        _paused = true;
-        GameActions.Print(world, TazLang.Get("trainer_tailor_pause"), Constants.HUE_WARN);
+        GameActions.Print(world, TazLang.Get("trainer_tailor_retry"), Constants.HUE_WARN);
     }
 
     private static bool Active(World world)
@@ -189,7 +187,7 @@ internal static class TailoringTrainer
         if (!Current(world) || !_profile!.Trainer.Selected.Contains("tailoring"))
             Reset();
         else if (Time.Ticks >= _deadline)
-            Pause(world);
+            DropAttempt(world);
         return _step != Step.Idle;
     }
 
@@ -230,7 +228,7 @@ internal static class TailoringTrainer
         Minimum(Armor[^1], hue);
 
     internal static bool CanRecoverBeta(World world) =>
-        !_paused && Carried(world, ProfileManager.CurrentProfile.Trainer.UnstitchTool) != null;
+        Carried(world, ProfileManager.CurrentProfile.Trainer.UnstitchTool) != null;
 
     internal static void AwaitBetaTunic(World world, ushort hue)
     {
@@ -273,8 +271,9 @@ internal static class TailoringTrainer
         uint target = crafting ? _leather : _piece;
         if (Carried(world, target) == null || (!crafting && NewPiece(world) != target))
         {
-            Pause(world);
-            return false;
+            world.TargetManager.CancelTarget(preserveAutoTarget: true);
+            DropAttempt(world);
+            return true;
         }
         if (crafting)
             Advance(Step.Category);

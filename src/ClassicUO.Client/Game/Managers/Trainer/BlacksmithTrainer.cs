@@ -130,7 +130,6 @@ internal static class BlacksmithTrainer
     private static uint _stack, _tool;
     private static int _categoryDepth;
     private static string? _warning;
-    private static bool _timedOut;
 
     private enum Recovery { None, AwaitPiece, TargetPiece, TargetForge, AwaitIngots }
     private static Recovery _recovery;
@@ -168,7 +167,6 @@ internal static class BlacksmithTrainer
         _betaLastGump = null;
         _beta = false;
         _recovery = Recovery.None;
-        _timedOut = false;
         _pending = null;
         _warning = null;
     }
@@ -181,15 +179,9 @@ internal static class BlacksmithTrainer
             Reset();
         else if (Time.Ticks >= _deadline)
         {
-            if (_reuseBetaMaterial && _recovery == Recovery.AwaitPiece)
-            {
-                // The cached stock or server selection may have changed since the last scan.
-                Reset();
-                return false;
-            }
             if (_beta && _recovery == Recovery.None)
                 Log.Warn($"Beta Blacksmithy timed out at {_betaStep}. Last gump: {_betaLastGump ?? "none"}.");
-            Pause(world, _recovery == Recovery.None ? "trainer_smith_timeout" : "trainer_smith_recovery_timeout");
+            DropAttempt(world, _recovery == Recovery.None ? "trainer_smith_timeout" : "trainer_smith_recovery_retry");
         }
         else if (_recovery != Recovery.None && Time.Ticks >= _nextCheck)
         {
@@ -207,7 +199,7 @@ internal static class BlacksmithTrainer
     internal static bool Use(World world, uint toolSerial)
     {
         var player = world.Player!;
-        if (player.IsDead || _timedOut)
+        if (player.IsDead)
             return false;
         var skill = player.Skills == null ? null : Array.Find(player.Skills, s => s?.Index == 7); // UO Blacksmithy skill ID.
         int value = skill?.ValueFixed ?? 0;
@@ -226,6 +218,9 @@ internal static class BlacksmithTrainer
         var tongs = world.Items.Get(ProfileManager.CurrentProfile.Trainer.SmeltTool);
         if (tongs == null || !IsTongs(tongs.Graphic) || (tongs.Container != player.Serial && tongs.BackpackOrRootContainer != bag.Serial))
             return Warn(world, "trainer_smith_tongs");
+
+        if (NearbyForge(world) == null)
+            return Warn(world, "trainer_smith_forge");
 
         Item? best = null;
         if (!beta)
@@ -415,7 +410,7 @@ internal static class BlacksmithTrainer
         {
             if (SeenBetaPages.Count >= 16 || SeenBetaPages.ContainsValue(pageIdentity))
             {
-                Pause(world, "trainer_smith_beta_material");
+                DropAttempt(world, "trainer_smith_beta_material");
                 return;
             }
             SeenBetaPages[_betaPage] = pageIdentity;
@@ -441,7 +436,7 @@ internal static class BlacksmithTrainer
             }
             if (_bestBetaRank < 0)
             {
-                Pause(world, "trainer_smith_beta_stock");
+                DropAttempt(world, "trainer_smith_beta_stock");
                 return;
             }
             _returningToBetaMaterial = true;
@@ -451,7 +446,7 @@ internal static class BlacksmithTrainer
 
         if (!SeenBetaPages.TryGetValue(_betaPage, out string? scannedPage) || scannedPage != pageIdentity)
         {
-            Pause(world, "trainer_smith_beta_material");
+            DropAttempt(world, "trainer_smith_beta_material");
             return;
         }
 
@@ -462,7 +457,7 @@ internal static class BlacksmithTrainer
         }
 
         if (!TrySelectBetaMaterial(world, gump, labels, _metalHue, int.MaxValue))
-            Pause(world, "trainer_smith_beta_material");
+            DropAttempt(world, "trainer_smith_beta_material");
     }
 
     private static bool TrySelectBetaMaterial(World world, Gump gump, IEnumerable<(Control Control, string Text)> labels,
@@ -521,7 +516,7 @@ internal static class BlacksmithTrainer
     {
         if (label == null || MatchingBetaButton(gump, label) is not { } pageButton)
         {
-            Pause(world, "trainer_smith_beta_material");
+            DropAttempt(world, "trainer_smith_beta_material");
             return;
         }
 
@@ -639,7 +634,7 @@ internal static class BlacksmithTrainer
     }
 
     private static bool MatchesOutput(Item item) => _pending != null && item.Container == _bag &&
-        item.Hue == _metalHue &&
+        (item.Hue == _metalHue || (_beta && item.Hue == 0)) &&
         !ExistingPieces.Contains(item.Serial) && IsPlate(_pending.Name, item.Graphic, _outputGraphic);
 
     private static GameObject? NearbyForge(World world)
@@ -676,7 +671,7 @@ internal static class BlacksmithTrainer
                 continue;
             if (piece != null)
             {
-                Pause(world, "trainer_smith_ambiguous");
+                DropAttempt(world, "trainer_smith_ambiguous");
                 return;
             }
             piece = item;
@@ -689,17 +684,25 @@ internal static class BlacksmithTrainer
             if (_stockAfterCraft > _stockBefore - _pending!.Ingots)
                 return;
         }
+        TryBeginSmelt(world, piece);
+    }
+
+    private static bool TryBeginSmelt(World world, Item piece)
+    {
         uint smeltTool = ProfileManager.CurrentProfile.Trainer.SmeltTool;
         var tool = world.Items.Get(smeltTool);
         if (NearbyForge(world) == null || tool == null || !IsTongs(tool.Graphic) || (tool.Container != world.Player.Serial && tool.BackpackOrRootContainer != _bag))
+            return false;
+        if (piece.Hue != _metalHue)
         {
-            Pause(world, "trainer_smith_recovery_timeout");
-            return;
+            // Beta can fall back to iron. Recycle the new piece, then rescan the crate.
+            _betaStock = null;
         }
         _piece = piece.Serial;
         _recovery = Recovery.TargetPiece;
         _deadline = Time.Ticks + 5000;
         GameActions.DoubleClick(world, tool.Serial);
+        return true;
     }
 
     private static bool HasAnotherOutput(World world)
@@ -718,8 +721,9 @@ internal static class BlacksmithTrainer
         var item = world.Items.Get(_piece);
         if (item == null || !MatchesOutput(item) || HasAnotherOutput(world))
         {
-            Pause(world, "trainer_smith_ambiguous");
-            return false;
+            world.TargetManager.CancelTarget(preserveAutoTarget: true);
+            DropAttempt(world, "trainer_smith_ambiguous");
+            return true;
         }
         if (_recovery == Recovery.TargetPiece)
         {
@@ -731,8 +735,9 @@ internal static class BlacksmithTrainer
         var forge = NearbyForge(world);
         if (forge == null || (forge is Static && cursor != CursorTarget.Position))
         {
-            Pause(world, "trainer_smith_recovery_timeout");
-            return false;
+            world.TargetManager.CancelTarget(preserveAutoTarget: true);
+            DropAttempt(world, "trainer_smith_recovery_retry");
+            return true;
         }
         _recovery = Recovery.AwaitIngots;
         _deadline = Time.Ticks + 10000;
@@ -743,10 +748,16 @@ internal static class BlacksmithTrainer
         return true;
     }
 
-    private static void Pause(World world, string key)
+    private static void DropAttempt(World world, string key)
     {
+        // Release only a smithing gump tracked by this attempt so it cannot block the next one.
+        if (_betaMaterialGump is { IsDisposed: false } materials)
+            materials.Dispose();
+        if (_betaGump is { IsDisposed: false } gump &&
+            gump.FindControls<Button>().Any(button => button.ButtonID is 910008 or 5141 or 900010 or 900005))
+            gump.Dispose();
+
         Reset();
-        _timedOut = true;
         Warn(world, key);
     }
 

@@ -25,7 +25,6 @@ internal static class BetaCraftTrainer
     private static int _skill, _page, _bestPage, _bestDifficulty, _reserve;
     private static ushort _hue;
     private static bool _returning;
-    private static readonly HashSet<string> PausedSkills = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly Dictionary<string, ushort> Woods = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -54,7 +53,7 @@ internal static class BetaCraftTrainer
 
     internal static bool Begin(World world, TrainerSkill skill, uint tool)
     {
-        if (PausedSkills.Contains(skill.Id) || world.Player is not { IsDead: false } player)
+        if (world.Player is not { IsDead: false } player)
             return false;
 
         Recipe recipe = skill.Id switch
@@ -85,11 +84,7 @@ internal static class BetaCraftTrainer
         return true;
     }
 
-    internal static void Reset()
-    {
-        PausedSkills.Clear();
-        ClearAttempt();
-    }
+    internal static void Reset() => ClearAttempt();
 
     private static void ClearAttempt()
     {
@@ -131,7 +126,7 @@ internal static class BetaCraftTrainer
             return false;
         }
         if (Time.Ticks >= _deadline)
-            return Stop(world, $"Didn't receive the expected {recipe.Name} gump at {_step}.");
+            return DropAttempt(world, $"Didn't receive the expected {recipe.Name} gump at {_step}.");
 
         var gump = UIManager.GetGumpServer(player.LastGumpID);
         if (gump == null || !gump.IsFromServer || gump.World != world || ReferenceEquals(gump, _previous))
@@ -155,7 +150,7 @@ internal static class BetaCraftTrainer
             _ => 900005
         };
         if (_step == Step.Recipe && ReadBaseRecipeSkill(gump, recipe.Name) is { } listed && listed * 10 > _skill)
-            return Stop(world, $"{recipe.Name} requires {listed} skill.");
+            return DropAttempt(world, $"{recipe.Name} requires {listed} skill.");
 
         if (_step == Step.OpenMaterials && recipe.Cost == 0)
             _recipe = recipe with { Cost = Math.Max(1, ReadDisplayedCost(gump.PacketGumpText)) };
@@ -185,7 +180,7 @@ internal static class BetaCraftTrainer
         if (!_returning)
         {
             if (_page >= 16)
-                return Stop(world, $"Stopped after 16 material pages while selecting stock for {recipe.Name}.");
+                return DropAttempt(world, $"Stopped after 16 material pages while selecting stock for {recipe.Name}.");
             foreach (var row in rows)
             {
                 var stock = row.Material!.Value;
@@ -212,7 +207,7 @@ internal static class BetaCraftTrainer
             if (next.Control != null)
                 return ChangePage(world, gump, next.Control, 1);
             if (_bestDifficulty < 0)
-                return Stop(world, $"No eligible material with enough stock for {recipe.Name}.");
+                return DropAttempt(world, $"No eligible material with enough stock for {recipe.Name}.");
             _returning = true;
         }
 
@@ -222,7 +217,7 @@ internal static class BetaCraftTrainer
         var choice = rows.FirstOrDefault(row => names.TryGetValue(row.Material!.Value.Name, out ushort hue) &&
                                                hue == _hue && row.Material.Value.Amount >= recipe.Cost + _reserve);
         if (choice.Control == null || FindButton(gump, choice.Control) is not { Replies: true } button)
-            return Stop(world, $"Couldn't find the selected material button for {recipe.Name}.");
+            return DropAttempt(world, $"Couldn't find the selected material button for {recipe.Name}.");
         _step = Step.Make;
         Reply(world, gump, button.Id);
         return true;
@@ -231,7 +226,7 @@ internal static class BetaCraftTrainer
     private static bool ChangePage(World world, Gump gump, Control? label, int direction)
     {
         if (label == null || FindButton(gump, label) is not { } button)
-            return Stop(world, "Couldn't locate the beta crafting material page control.");
+            return DropAttempt(world, "Couldn't locate the beta crafting material page control.");
         _page += direction;
         if (button.Replies)
             Reply(world, gump, button.Id);
@@ -263,11 +258,10 @@ internal static class BetaCraftTrainer
         gump.Dispose();
     }
 
-    private static bool Stop(World world, string message)
+    private static bool DropAttempt(World world, string message)
     {
-        PausedSkills.Add(_skillId!);
         ClearAttempt();
-        GameActions.Print(world, message, Constants.HUE_WARN);
+        GameActions.Print(world, $"{message} Will retry on the next training turn.", Constants.HUE_WARN);
         return false;
     }
 
