@@ -77,7 +77,7 @@ internal static class MageCraftRecipes
     ];
 
     private static MageCraftRecipe Mortar(string name, int skill, ushort reagent, string materials, params string[] aliases) =>
-        new(name, MageCraftTool.Mortar, skill, materials, reagent, "", aliases);
+        new(name, MageCraftTool.Mortar, skill, materials, reagent, materials[(materials.IndexOf(' ') + 1)..], aliases);
 
     private static MageCraftRecipe Pagan(string name, int skill, string starter, string materials) =>
         new(name, MageCraftTool.HeatingStand, skill, materials, 0, starter);

@@ -17,6 +17,15 @@ internal static class MageCraftMenu
         text.Contains("choose a potion", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("select a potion", StringComparison.OrdinalIgnoreCase));
 
+    // Live calls the lesser tier "Light" in its alchemy book and recipe labels.
+    internal static bool MatchesLiveChoice(MageCraftRecipe recipe, string text) =>
+        MatchesChoice(recipe, LiveLabel(recipe, text));
+
+    internal static string LiveLabel(MageCraftRecipe recipe, string? text) =>
+        recipe.Tool == MageCraftTool.Mortar
+            ? Regex.Replace(text ?? "", @"\blight\b", "lesser", RegexOptions.IgnoreCase)
+            : text ?? "";
+
     internal static bool MatchesChoice(MageCraftRecipe recipe, string text)
     {
         // Menu rows can include the skill or material cost after the displayed recipe.

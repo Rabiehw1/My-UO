@@ -29,7 +29,7 @@ internal sealed class MageCraft(World world)
     private uint _tool, _starter, _player;
     private ushort _outputGraphic, _outputHue;
     private long _deadline, _nextAttempt, _nextResultCheck;
-    private bool _repliedToMenu, _confirmedMenu, _unexpectedOutput;
+    private bool _repliedToMenu, _confirmedMenu, _unexpectedOutput, _liveOmega;
     private string? _lastIssue;
 
     internal bool Running => _step != Step.Idle;
@@ -37,7 +37,8 @@ internal sealed class MageCraft(World world)
 
     private bool ToolInReach(Item item, MageCraftTool tool) => !item.IsDestroyed &&
         (InPack(item) || (tool == MageCraftTool.Spellbook && item.Container == world.Player?.Serial) ||
-         (tool == MageCraftTool.HeatingStand && item.OnGround && item.Distance <= 2));
+         ((tool == MageCraftTool.HeatingStand || (_liveOmega && tool == MageCraftTool.Mortar)) &&
+          item.OnGround && item.Distance <= 2));
 
     internal void Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders)
     {
@@ -63,6 +64,9 @@ internal sealed class MageCraft(World world)
         }
 
         _player = player.Serial;
+        string? server = world.ServerName;
+        _liveOmega = server?.Contains("Omega", StringComparison.OrdinalIgnoreCase) == true &&
+            !server.Contains("Beta", StringComparison.OrdinalIgnoreCase);
         _made = _remaining = 0;
         _requested = _orders.Sum(order => order.Quantity);
         _lastIssue = null;
@@ -162,13 +166,17 @@ internal sealed class MageCraft(World world)
         {
             MageCraftTool.Spellbook => (item.OriginalGraphic is 0x0EFA or 0x0EFB) &&
                 !ShardSpells.ShardSpellCaster.Instance.Settings.BookSerials.ContainsValue(item.Serial),
-            MageCraftTool.Mortar => item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
+            MageCraftTool.Mortar => item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle") ||
+                (_liveOmega && HasName(item, "Mortar")),
             _ => HasName(item, "Heating Stand")
         }));
         var starter = supplies.Where(item => recipe.StarterGraphic != 0
-                ? item.OriginalGraphic == recipe.StarterGraphic : HasName(item, recipe.Starter))
+                ? item.OriginalGraphic == recipe.StarterGraphic ||
+                  (_liveOmega && recipe.Tool == MageCraftTool.Mortar && HasName(item, recipe.Starter))
+                : HasName(item, recipe.Starter))
             .OrderByDescending(item => item.Amount).FirstOrDefault();
-        bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => item.OriginalGraphic == 0x0F0E);
+        bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => item.OriginalGraphic == 0x0F0E ||
+            (_liveOmega && (HasName(item, "Empty Bottle") || HasName(item, "Bottle"))));
         if (tool == null || starter == null || !hasBottle)
         {
             if (LookInUnopenedBags(supplies))
@@ -216,7 +224,7 @@ internal sealed class MageCraft(World world)
 
         var bag = new[] { world.Player.Backpack }.Concat(supplies)
             .FirstOrDefault(item => item is { IsDestroyed: false, Opened: false } &&
-                (item == world.Player.Backpack || item.ItemData.IsContainer) &&
+                (item == world.Player.Backpack || (_liveOmega ? IsLiveSupplyBag(item) : item.ItemData.IsContainer)) &&
                 !item.IsCorpse && _scannedContainers.Add(item.Serial));
         if (bag == null)
             return false;
@@ -228,6 +236,16 @@ internal sealed class MageCraft(World world)
         GameActions.DoubleClick(world, bag.Serial, ignoreQueue: true);
         return true;
     }
+
+    // Live also flags books as containers. Only open actual supply bags while searching there.
+    private bool IsLiveSupplyBag(Item item) =>
+        item.OriginalGraphic is 0x0E75 or 0x0E76 or 0x0E79 or 0x09B0 ||
+        (item.ItemData.IsContainer && (HasName(item, "Backpack") || HasName(item, "Bag") ||
+            HasName(item, "Pouch") || HasName(item, "Reagent Bag")));
+
+    private bool MatchesMenuChoice(string label) => _liveOmega
+        ? MageCraftMenu.MatchesLiveChoice(_recipe!, label)
+        : MageCraftMenu.MatchesChoice(_recipe!, label);
 
     internal bool TryCursor(CursorTarget cursor, TargetType type)
     {
@@ -269,7 +287,7 @@ internal sealed class MageCraft(World world)
             ushort graphic = entries.ReadUInt16BE(), hue = entries.ReadUInt16BE();
             if (index == 1)
                 gray = graphic == 0;
-            if (!MageCraftMenu.MatchesChoice(_recipe!, entries.ReadASCII(entries.ReadUInt8())))
+            if (!MatchesMenuChoice(entries.ReadASCII(entries.ReadUInt8())))
                 continue;
             if (selected != 0)
                 return false;
@@ -310,7 +328,7 @@ internal sealed class MageCraft(World world)
             ? text.Any(recipe.Matches)
                 ? MageCraftMenu.FindReply(gump, label => MageCraftRecipe.Normalize(label) is "make now" or "craft")
                 : null
-            : MageCraftMenu.FindReply(gump, label => MageCraftMenu.MatchesChoice(recipe, label));
+            : MageCraftMenu.FindReply(gump, MatchesMenuChoice);
         if (button is not int id)
         {
             if (!_repliedToMenu)
@@ -360,10 +378,13 @@ internal sealed class MageCraft(World world)
             (world.OPL.TryGetNameAndData(item.Serial, out string propertyName, out _) && Matches(propertyName)));
     }
 
-    private bool HasRecipeName(Item item, MageCraftRecipe recipe) =>
-        recipe.Matches(item.Name) || recipe.Matches(item.OPLName) || recipe.Matches(item.CustomName) ||
-        (world.OPL.TryGetNameAndData(item.Serial, out string name, out string data) &&
-         (recipe.Matches(name) || (!string.IsNullOrEmpty(data) && data.Split('\n').Any(recipe.Matches))));
+    private bool HasRecipeName(Item item, MageCraftRecipe recipe)
+    {
+        bool Matches(string? label) => recipe.Matches(_liveOmega ? MageCraftMenu.LiveLabel(recipe, label) : label);
+        return Matches(item.Name) || Matches(item.OPLName) || Matches(item.CustomName) ||
+            (world.OPL.TryGetNameAndData(item.Serial, out string name, out string data) &&
+             (Matches(name) || (!string.IsNullOrEmpty(data) && data.Split('\n').Any(Matches))));
+    }
 
     private void AwaitResult()
     {
