@@ -113,7 +113,9 @@ internal static class BlacksmithTrainer
     private static Recipe? _pending;
 
     internal static bool UsesBetaGump(World world) =>
-        string.Equals(world.ServerName?.Trim(), "Zuluhotel Omega Beta", StringComparison.OrdinalIgnoreCase);
+        string.Equals(world.ServerName?.Trim(), "Zuluhotel Omega Beta", StringComparison.OrdinalIgnoreCase) ||
+        (Settings.GlobalSettings is { Port: 5004 } settings &&
+         string.Equals(settings.IP?.Trim(), "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase));
     private static long _deadline, _cursorExpiry;
     private static uint _stack, _tool;
     private static int _categoryDepth;
@@ -266,27 +268,24 @@ internal static class BlacksmithTrainer
         if (_betaWorld is not { } world || !IsBetaGump(world, gump))
             return;
 
-        // PacketGumpText has the text lines joined with newlines, then the layout commands.
-        // The raw layout includes buttons even if their artwork could not be loaded.
-        int layoutStart = text.Sum(line => line?.Length ?? 0) + Math.Max(0, text.Length - 1);
-        BetaButton[] buttons = ReadBetaButtons(gump.PacketGumpText[layoutStart..]).ToArray();
-        _betaLastGump = $"0x{gump.ServerSerial:X8}, reply buttons [{string.Join(", ", buttons.Where(button => button.Replies).Select(button => button.Id).Distinct().Take(24))}]";
-
-        bool expected = _betaStep == BetaStep.SelectMaterial
-            ? text.Any(line => line?.Contains("Choose a Material", StringComparison.OrdinalIgnoreCase) == true)
-                || text.Any(line => line?.Contains(" Ingot", StringComparison.OrdinalIgnoreCase) == true)
-            : buttons.Any(button => button.Replies && button.Id == ExpectedBetaButton());
-
-        if (expected)
-        {
-            _betaGump = gump;
-            _betaButtons = buttons;
-            _betaReplyAt = Time.Ticks + BetaReplyDelayMs;
-        }
-        else if (ReferenceEquals(_betaGump, gump))
+        _betaLastGump = $"0x{gump.ServerSerial:X8}";
+        if (_betaStep == BetaStep.SelectMaterial &&
+            !text.Any(line => line?.Contains("Choose a Material", StringComparison.OrdinalIgnoreCase) == true ||
+                              line?.Contains(" Ingot", StringComparison.OrdinalIgnoreCase) == true))
         {
             _betaGump = null;
             _betaButtons = [];
+            return;
+        }
+
+        // The recorded replies use the newest server gump. Only the material picker
+        // needs layout data, since its button depends on which metal the trainer selects.
+        _betaGump = gump;
+        _betaReplyAt = Time.Ticks + BetaReplyDelayMs;
+        if (_betaStep == BetaStep.SelectMaterial)
+        {
+            int layoutStart = text.Sum(line => line?.Length ?? 0) + Math.Max(0, text.Length - 1);
+            _betaButtons = ReadBetaButtons(gump.PacketGumpText[layoutStart..]).ToArray();
         }
     }
 
@@ -319,7 +318,8 @@ internal static class BlacksmithTrainer
 
     private static void AdvanceBetaGump(World world)
     {
-        if (_betaGump is not { } gump || !IsBetaGump(world, gump) || Time.Ticks < _betaReplyAt)
+        if (_betaGump is not { } gump || !IsBetaGump(world, gump) || Time.Ticks < _betaReplyAt ||
+            !ReferenceEquals(gump, UIManager.GetGumpServer(world.Player!.LastGumpID)))
             return;
 
         if (_betaStep == BetaStep.SelectMaterial)
