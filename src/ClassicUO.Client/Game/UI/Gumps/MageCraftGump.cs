@@ -1,18 +1,28 @@
 #nullable enable
+using System;
 using System.Collections.Generic;
-using ClassicUO.Game.Data;
+using ClassicUO.Assets;
 using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI.Controls;
 using ClassicUO.Input;
 using ClassicUO.Renderer;
+using FontStashSharp.RichText;
+using Microsoft.Xna.Framework;
 
 namespace ClassicUO.Game.UI.Gumps;
 
-internal sealed class MageCraftGump : NineSliceGump
+internal sealed class MageCraftGump : Gump
 {
+    private const int PanelWidth = 445;
+    private const int PanelHeight = 442;
+    private const int RowHeight = 25;
+    private static readonly Color Bronze = new(125, 93, 55);
+    private static readonly Color Gold = new(190, 145, 85);
+    private static readonly Color Cream = new(242, 220, 183);
+    private static readonly Color Divider = new(78, 62, 44);
     private readonly List<(MageCraftRecipe Recipe, StbTextBox Quantity)> _rows = new();
-    private readonly Label _status;
-    private readonly NiceButton _start, _stop;
+    private readonly TextBox _status;
+    private readonly CraftButton _start, _stop;
 
     internal static void Open(World world)
     {
@@ -22,62 +32,194 @@ internal sealed class MageCraftGump : NineSliceGump
             UIManager.Add(new MageCraftGump(world));
     }
 
-    private MageCraftGump(World world)
-        : base(world, 120, 95, 445, 442, ModernUIConstants.ModernUIPanel, ModernUIConstants.ModernUIPanel_BorderSize, false)
+    private MageCraftGump(World world) : base(world, 0, 0)
     {
+        X = 120;
+        Y = 95;
+        Width = PanelWidth;
+        Height = PanelHeight;
         CanMove = CanCloseWithRightClick = AcceptMouseInput = true;
-        Add(new Label("Mage Craft", true, 0xFFFF, font: 1) { X = 18, Y = 14 });
-        Add(new Label("Recipe", true, 0xFFFF) { X = 21, Y = 42 });
-        Add(new Label("Skill", true, 0xFFFF) { X = 306, Y = 42 });
-        Add(new Label("Quantity", true, 0xFFFF) { X = 358, Y = 42 });
+        WantUpdateSize = false;
 
-        var scroll = new ScrollArea(15, 62, 412, 301, true) { AcceptMouseInput = true };
-        var contents = new DataBox(0, 0, 1, 1) { WantUpdateSize = true };
+        Add(Fill(0, 0, PanelWidth, PanelHeight, new Color(13, 12, 11)));
+        Add(Fill(4, 4, PanelWidth - 8, PanelHeight - 8, new Color(24, 22, 20)));
+        Add(new Trim(0, 0, PanelWidth, PanelHeight, Bronze));
+        Add(new Trim(3, 3, PanelWidth - 6, PanelHeight - 6, Gold));
+        foreach (int cornerX in new[] { 7, PanelWidth - 11 })
+            foreach (int cornerY in new[] { 7, PanelHeight - 11 })
+                Add(Fill(cornerX, cornerY, 4, 4, Gold));
+
+        Add(Caption("Mage Craft", 97, 11, 251, 31, center: true));
+        Add(Fill(22, 28, 87, 1, Bronze));
+        Add(Fill(336, 28, 87, 1, Bronze));
+        Add(Fill(17, 48, 411, 1, Divider));
+        Add(Caption("Recipe", 22, 53, 240, 17));
+        Add(Caption("Skill", 298, 53, 39, 17, center: true));
+        Add(Caption("Quantity", 345, 53, 64, 17, center: true));
+
+        Add(Fill(17, 76, 411, 292, new Color(15, 14, 13)));
+        Add(new Trim(17, 76, 411, 292, Bronze));
+        var scroll = new ModernScrollArea(19, 78, 407, 288)
+        {
+            TrackColor = new Color(35, 29, 23),
+            ThumbColor = Bronze,
+            ThumbHoverColor = Gold,
+            ThumbPressedColor = Cream,
+            ButtonColor = new Color(54, 43, 30),
+            ButtonHoverColor = Bronze,
+            ButtonPressedColor = Gold,
+            ArrowColor = Cream
+        };
+        var contents = new DataBox(0, 0, 395, 1) { WantUpdateSize = true };
         scroll.Add(contents);
         Add(scroll);
 
-        int y = 1;
+        int y = 0;
         MageCraftTool? group = null;
         foreach (var recipe in MageCraftRecipes.All)
         {
             if (group != recipe.Tool)
             {
                 group = recipe.Tool;
-                contents.Add(new Label(MageCraft.ToolName(recipe.Tool), true, 0x0481) { X = 6, Y = y });
-                y += 24;
+                contents.Add(Fill(0, y, 393, 25, new Color(57, 47, 35)));
+                contents.Add(Caption(MageCraft.ToolName(recipe.Tool), 12, y + 2, 374, 18));
+                y += 25;
             }
 
-            var label = new Label(recipe.Name, true, 0xFFFF) { X = 6, Y = y + 3, AcceptMouseInput = true };
+            contents.Add(Fill(0, y, 393, RowHeight, new Color(23, 21, 19)));
+            contents.Add(Fill(0, y + RowHeight - 1, 393, 1, new Color(45, 39, 32)));
+            AddRecipeIcon(contents, recipe, y);
+            var label = Caption(recipe.Name, 35, y + 3, 236, 17);
+            label.AcceptMouseInput = true;
             string materials = recipe.Tool == MageCraftTool.Mortar ? $"{recipe.Materials}, 1 empty bottle" : recipe.Materials;
             label.SetTooltip(materials);
             contents.Add(label);
-            contents.Add(new Label(recipe.Skill.ToString(), true, 0xFFFF) { X = 290, Y = y + 3 });
+            contents.Add(Caption(recipe.Skill.ToString(), 280, y + 3, 36, 17, center: true));
 
-            var quantity = new StbTextBox(1, max_char_count: 4, maxWidth: 48, isunicode: false, hue: 0x0386)
-                { X = 345, Y = y, Width = 48, Height = 21, NumbersOnly = true };
-            contents.Add(new AlphaBlendControl(0.65f) { X = 341, Y = y, Width = 54, Height = 21 });
+            contents.Add(Fill(329, y + 2, 54, 21, new Color(11, 10, 9)));
+            contents.Add(new Trim(329, y + 2, 54, 21, Bronze));
+            var quantity = new StbTextBox(1, max_char_count: 4, maxWidth: 46, isunicode: false, hue: 0x0386)
+                { X = 333, Y = y + 3, Width = 46, Height = 19, NumbersOnly = true };
             contents.Add(quantity);
             _rows.Add((recipe, quantity));
-            y += 25;
+            y += RowHeight;
         }
 
-        _start = Action("Craft", 18, Start);
-        _stop = Action("Stop", 110, world.MageCraft.Cancel);
-        _status = new Label("", true, 0xFFFF, maxwidth: 404) { X = 18, Y = 404 };
+        Add(Fill(17, 378, 411, 1, Divider));
+        Add(_start = new CraftButton(245, "Craft", Start, primary: true));
+        Add(_stop = new CraftButton(339, "Stop", world.MageCraft.Cancel, primary: false));
+        _stop.IsEnabled = false;
+        _status = Caption("", 20, 385, 215, 15);
+        _status.MultiLine = true;
         Add(_status);
     }
 
-    private NiceButton Action(string title, int x, System.Action handler)
+    private static AlphaBlendControl Fill(int x, int y, int width, int height, Color color) =>
+        new(1f) { X = x, Y = y, Width = width, Height = height, BaseColor = color, WantUpdateSize = false };
+
+    private static TextBox Caption(string text, int x, int y, int width, int size, bool center = false)
     {
-        var button = new NiceButton(x, 373, 82, 25, ButtonAction.Activate, title)
-            { IsSelectable = false, DisplayBorder = true };
-        button.MouseUp += (_, args) =>
+        var caption = TextBox.GetOne(text, EmbeddedFontNames.ALAGARD, size, Cream,
+            new TextBox.RTLOptions { Width = width, Align = center ? TextHorizontalAlignment.Center : TextHorizontalAlignment.Left });
+        caption.X = x;
+        caption.Y = y;
+        caption.AcceptMouseInput = false;
+        return caption;
+    }
+
+    private static void AddRecipeIcon(DataBox contents, MageCraftRecipe recipe, int y)
+    {
+        // These are display icons. The crafting queue identifies output separately.
+        (ushort Graphic, ushort Hue) art = recipe.Tool switch
         {
-            if (button.IsEnabled && args.Button == MouseButtonType.Left)
-                handler();
+            MageCraftTool.Spellbook => (0x1F4C, 0),
+            MageCraftTool.Mortar => (recipe.StarterGraphic switch
+            {
+                0x0F85 => (ushort)0x0F0C, // Heal
+                0x0F88 => (ushort)0x0F0A, // Poison
+                0x0F8C => (ushort)0x0F0D, // Explosion
+                0x0F7B => (ushort)0x0F08, // Agility
+                0x0F7A => (ushort)0x0F0B, // Refresh
+                0x0F86 => (ushort)0x0F09, // Strength
+                0x0F8D => (ushort)0x0F06, // Night Sight
+                0x0F84 => (ushort)0x0F07, // Cure
+                _ => (ushort)0x0EFC
+            }, 0),
+            _ => recipe.Name switch
+            {
+                "Tamla Heal" => (0x0F0C, 0x009B),
+                "Grand Mage Refresh Elixir" => (0x0EFC, 0x0486),
+                "Dispel" => (0x0F04, 0x0502),
+                _ => (0x0EFC, 0)
+            }
         };
-        Add(button);
-        return button;
+
+        var icon = new StaticPic(art.Graphic, art.Hue) { AcceptMouseInput = false };
+        if (icon.IsDisposed)
+            return;
+
+        double scale = System.Math.Min(1.0, 21.0 / System.Math.Max(icon.Width, icon.Height));
+        icon.ApplyScale(scale);
+        icon.X = 6 + (23 - icon.Width) / 2;
+        icon.Y = y + (25 - icon.Height) / 2;
+        contents.Add(icon);
+    }
+
+    private sealed class Trim : Control
+    {
+        private readonly Color _color;
+
+        internal Trim(int x, int y, int width, int height, Color color)
+        {
+            (X, Y, Width, Height, _color) = (x, y, width, height, color);
+            AcceptMouseInput = WantUpdateSize = false;
+        }
+
+        public override bool Draw(UltimaBatcher2D batcher, int x, int y)
+        {
+            batcher.DrawRectangle(SolidColorTextureCache.GetTexture(_color), x, y, Width - 1, Height - 1,
+                ShaderHueTranslator.GetHueVector(0, false, Alpha));
+            return true;
+        }
+    }
+
+    private sealed class CraftButton : Control
+    {
+        private readonly bool _primary;
+        private readonly TextBox _label;
+        private readonly Action _click;
+
+        internal CraftButton(int x, string title, Action click, bool primary)
+        {
+            X = x;
+            Y = 388;
+            Width = 88;
+            Height = 34;
+            WantUpdateSize = false;
+            _primary = primary;
+            _click = click;
+            Add(_label = Caption(title, 0, 5, Width, 21, center: true));
+        }
+
+        public override void OnMouseUp(int x, int y, MouseButtonType button)
+        {
+            if (IsEnabled && button == MouseButtonType.Left && x >= 0 && y >= 0 && x < Width && y < Height)
+                _click();
+        }
+
+        public override bool Draw(UltimaBatcher2D batcher, int x, int y)
+        {
+            Color background = !IsEnabled ? new Color(38, 36, 33)
+                : MouseIsOver ? new Color(100, 73, 43)
+                : _primary ? new Color(68, 49, 31) : new Color(53, 43, 32);
+            Color border = !IsEnabled ? new Color(81, 72, 61) : Gold;
+            Vector3 hue = ShaderHueTranslator.GetHueVector(0, false, Alpha);
+            batcher.Draw(SolidColorTextureCache.GetTexture(background), new Rectangle(x, y, Width, Height), hue);
+            batcher.DrawRectangle(SolidColorTextureCache.GetTexture(border), x, y, Width - 1, Height - 1, hue);
+            batcher.DrawRectangle(SolidColorTextureCache.GetTexture(Divider), x + 2, y + 2, Width - 5, Height - 5, hue);
+            _label.Alpha = IsEnabled ? 1f : 0.48f;
+            return base.Draw(batcher, x, y);
+        }
     }
 
     private void Start()
