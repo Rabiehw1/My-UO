@@ -101,7 +101,9 @@ internal static class BlacksmithTrainer
 
     private enum BetaStep { Armor, Plate, OpenMaterials, SelectMaterial, Craft }
     private static bool _beta;
+    private const int BetaReplyDelayMs = 500;
     private static BetaStep _betaStep;
+    private static long _betaReplyAt;
     private readonly record struct BetaButton(int X, int Y, int Page, int Id, bool Replies, int ToPage);
     private static World? _betaWorld;
     private static Gump? _betaGump;
@@ -256,6 +258,7 @@ internal static class BlacksmithTrainer
         _betaWorld = null;
         _betaGump = null;
         _betaButtons = [];
+        _betaReplyAt = 0;
     }
 
     private static void ObserveBetaGump(Gump gump, string[] text)
@@ -278,6 +281,7 @@ internal static class BlacksmithTrainer
         {
             _betaGump = gump;
             _betaButtons = buttons;
+            _betaReplyAt = Time.Ticks + BetaReplyDelayMs;
         }
         else if (ReferenceEquals(_betaGump, gump))
         {
@@ -315,7 +319,7 @@ internal static class BlacksmithTrainer
 
     private static void AdvanceBetaGump(World world)
     {
-        if (_betaGump is not { } gump || !IsBetaGump(world, gump))
+        if (_betaGump is not { } gump || !IsBetaGump(world, gump) || Time.Ticks < _betaReplyAt)
             return;
 
         if (_betaStep == BetaStep.SelectMaterial)
@@ -389,7 +393,10 @@ internal static class BlacksmithTrainer
         if (pageButton.Replies)
             ReplyBeta(world, gump, pageButton.Id);
         else
+        {
             gump.ChangePage(pageButton.ToPage);
+            _betaReplyAt = Time.Ticks + BetaReplyDelayMs;
+        }
     }
 
     private static BetaButton? MatchingBetaButton(Gump gump, Control label)
@@ -406,7 +413,8 @@ internal static class BlacksmithTrainer
     {
         _betaGump = null;
         _betaButtons = [];
-        GameActions.ReplyGump(world, gump.LocalSerial, gump.ServerSerial, button);
+        Log.TraceDebug($"Beta Blacksmithy replying to gump 0x{gump.ServerSerial:X8}, sender 0x{gump.LocalSerial:X8}, button {button}.");
+        GameActions.ReplyGump(world, gump.LocalSerial, gump.ServerSerial, button, [], []);
         gump.Dispose();
     }
 
