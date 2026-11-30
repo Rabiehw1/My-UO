@@ -23,6 +23,7 @@ public static class GeneralTab
         tabs.AddTab(TazLang.Get("assistant_general_tab_options", "Options"), GeneralTabContent.Build);
         tabs.AddTab(TazLang.Get("assistant_general_tab_hud", "HUD"), HudTabContent.Build);
         tabs.AddTab(TazLang.Get("assistant_general_tab_titlebar", "Title Bar"), TitleBarTabContent.Build);
+        tabs.AddTab(TazLang.Get("mog_combattab_spells_spelllabel", "Spells"), () => SpellsTab.GetContent().Render());
         tabs.AddTab(TazLang.Get("assistant_general_tab_spellindicators", "Spell Indicators"), SpellIndicatorTabContent.Build);
         tabs.AddTab(TazLang.Get("assistant_general_tab_friends", "Friends"), FriendsListTabContent.Build, rebuildOnSelect: true);
         tabs.AddTab(TazLang.Get("assistant_general_tab_pathfinding", "Pathfinding"), PathfindingTabContent.Build);
@@ -44,6 +45,7 @@ public static class GeneralTab
             (TazLang.Get("mog_labelchatandtext", "Chat & Text"), () => ChatTab.GetContent().Render()),
             (TazLang.Get("assistant_general_tab_hud", "HUD"), HudTabContent.Build),
             (TazLang.Get("assistant_general_tab_titlebar", "Title Bar"), TitleBarTabContent.Build),
+            (TazLang.Get("mog_combattab_spells_spelllabel", "Spells"), () => SpellsTab.GetContent(interaction.RunInGame).Render()),
             (TazLang.Get("assistant_general_tab_spellindicators", "Spell Indicators"), SpellIndicatorTabContent.Build),
             (TazLang.Get("assistant_general_tab_friends", "Friends"), () => FriendsListTabContent.Build(interaction)),
             (TazLang.Get("assistant_general_tab_pathfinding", "Pathfinding"), PathfindingTabContent.Build),

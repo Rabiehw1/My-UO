@@ -13,9 +13,11 @@ namespace ClassicUO.Game.UI.MyraWindows.Options.Tabs;
 public static class SpellsTab
 {
     /// <summary>Returns the option fragment for spell-format and visual-range configuration</summary>
-    internal static IOptionSource GetContent() => GetSection();
+    internal static IOptionSource GetContent() => GetSection(null);
 
-    private static OptionFragment GetSection()
+    internal static IOptionSource GetContent(Action<Action> runInGame) => GetSection(runInGame);
+
+    private static OptionFragment GetSection(Action<Action> runInGame)
     {
         Profile profile = ProfileManager.CurrentProfile;
 
@@ -70,7 +72,13 @@ public static class SpellsTab
                 ),
                 Option.Button(
                     TazLang.Get("mog_combattab_spells_importindicatorsfromurl"),
-                    OpenConfigDownloadModal,
+                    () =>
+                    {
+                        if (runInGame == null)
+                            OpenConfigDownloadModal();
+                        else
+                            runInGame(OpenConfigDownloadModal);
+                    },
                     search: new SearchMetadata(TazLang.Get("mog_combattab_spells_importindicatorsfromurl"), Keywords: [TazLang.Get("mog_kw_import"), TazLang.Get("mog_kw_download")])
                 )
             )
