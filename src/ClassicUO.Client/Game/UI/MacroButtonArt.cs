@@ -13,10 +13,12 @@ internal static class MacroButtonArt
 {
     private const string MainDressResource = "ClassicUO.Game.UI.Assets.MainDress.png";
     private const string GetDressedResource = "ClassicUO.Game.UI.Assets.GetDressed.png";
+    private const string MageCraftResource = "ClassicUO.Game.UI.Assets.MageCraft.png";
     private static SpriteInfo _mainDress;
     private static SpriteInfo _getDressed;
+    private static SpriteInfo _mageCraft;
 
-    internal static bool IncludesCaption(int? graphic) => graphic is Macro.MAIN_DRESS_GRAPHIC or Macro.GET_DRESSED_GRAPHIC;
+    internal static bool IncludesCaption(int? graphic) => graphic is Macro.MAIN_DRESS_GRAPHIC or Macro.GET_DRESSED_GRAPHIC or Macro.MAGE_CRAFT_GRAPHIC;
 
     internal static Point DisplaySize(int graphic, SpriteInfo sprite) =>
         IncludesCaption(graphic) ? new Point(182, 60) : new Point(sprite.UV.Width, sprite.UV.Height);
@@ -36,6 +38,7 @@ internal static class MacroButtonArt
         {
             Macro.MAIN_DRESS_GRAPHIC => GetEmbeddedSprite(MainDressResource, ref _mainDress),
             Macro.GET_DRESSED_GRAPHIC => GetEmbeddedSprite(GetDressedResource, ref _getDressed),
+            Macro.MAGE_CRAFT_GRAPHIC => GetEmbeddedSprite(MageCraftResource, ref _mageCraft),
             >= 0 and <= ushort.MaxValue => Client.Game.UO.Gumps.GetGump((ushort)graphic),
             _ => SpriteInfo.Empty
         };

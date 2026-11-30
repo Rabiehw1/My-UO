@@ -69,6 +69,7 @@
     <EmbeddedResource Include="Game\UI\Assets\BraidedGoldTimer.png" />
     <EmbeddedResource Include="Game\UI\Assets\BraidedGoldIcons.png" />
     <EmbeddedResource Include="Game\UI\Assets\GetDressed.png" />
+    <EmbeddedResource Include="Game\UI\Assets\MageCraft.png" />
     <!-- FNA loads LordBritishKW.png (AssemblyName + .png) at startup and SDL maps it to the macOS Dock icon. -->
     <None Update="LordBritishKW.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>

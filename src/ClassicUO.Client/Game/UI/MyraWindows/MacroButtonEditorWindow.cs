@@ -700,8 +700,9 @@ public sealed class MacroButtonEditorWindow : MyraControl
             GumpGraphicPicker.Entries(
                 null,
                 (Macro.MAIN_DRESS_GRAPHIC, TazLang.Get("macrobtneditor_graphic_main_dress")),
-                (Macro.GET_DRESSED_GRAPHIC, TazLang.Get("macrobtneditor_graphic_get_dressed"))),
-            GumpGraphicPicker.NO_GRAPHIC, Macro.GET_DRESSED_GRAPHIC, new HexIntInputBox())
+                (Macro.GET_DRESSED_GRAPHIC, TazLang.Get("macrobtneditor_graphic_get_dressed")),
+                (Macro.MAGE_CRAFT_GRAPHIC, TazLang.Get("macrobtneditor_graphic_mage_craft"))),
+            GumpGraphicPicker.NO_GRAPHIC, Macro.MAGE_CRAFT_GRAPHIC, new HexIntInputBox())
         {
             NumberInput = { Width = GRAPHIC_NUMBER_WIDTH, HintText = TazLang.Get("macrobtneditor_graphic_hint", "Graphic # or 0x.."), Tooltip = tooltip },
             NameList = { Width = GRAPHIC_LIST_WIDTH, SearchHintText = TazLang.Get("macrobtneditor_graphic_searchhint", "Search for a gump..") }

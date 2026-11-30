@@ -3009,6 +3009,8 @@ namespace ClassicUO.Game.Managers
         internal const int MAIN_DRESS_GRAPHIC = ushort.MaxValue + 1;
         internal const int GET_DRESSED_GRAPHIC = MAIN_DRESS_GRAPHIC + 1;
         private const string GET_DRESSED_GRAPHIC_KEY = "get-dressed";
+        internal const int MAGE_CRAFT_GRAPHIC = GET_DRESSED_GRAPHIC + 1;
+        private const string MAGE_CRAFT_GRAPHIC_KEY = "mage-craft";
         private const string MAIN_DRESS_GRAPHIC_KEY = "main-dress";
 
         /// <summary>
@@ -3065,6 +3067,7 @@ namespace ClassicUO.Game.Managers
         {
             MAIN_DRESS_GRAPHIC => MAIN_DRESS_GRAPHIC_KEY,
             GET_DRESSED_GRAPHIC => GET_DRESSED_GRAPHIC_KEY,
+            MAGE_CRAFT_GRAPHIC => MAGE_CRAFT_GRAPHIC_KEY,
             _ => graphic?.ToString() ?? string.Empty
         };
 
@@ -3075,6 +3078,9 @@ namespace ClassicUO.Game.Managers
 
             if (value == GET_DRESSED_GRAPHIC_KEY)
                 return GET_DRESSED_GRAPHIC;
+
+            if (value == MAGE_CRAFT_GRAPHIC_KEY)
+                return MAGE_CRAFT_GRAPHIC;
 
             return ushort.TryParse(value, out ushort graphic) ? graphic : null;
         }
