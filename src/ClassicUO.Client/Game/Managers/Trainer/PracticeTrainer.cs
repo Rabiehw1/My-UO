@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ClassicUO.Configuration;
+using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.IO;
 using ClassicUO.Network;
@@ -11,7 +12,7 @@ namespace ClassicUO.Game.Managers.Trainer;
 
 internal static class PracticeTrainer
 {
-    private enum Phase { Idle, Approach, Target, Menu, Taming }
+    private enum Phase { Idle, Target, Menu, Taming }
     private sealed record Recipe(string Name, int Skill, int Amount, string Category);
     private sealed record Potion(string Family, ushort Graphic, int Skill, int Amount);
     private static readonly Recipe BlackStaff = new("Black Staff", 94, 10, "Weapons");
@@ -290,9 +291,6 @@ internal static class PracticeTrainer
     private static int _facet, _depth;
     private static long _deadline, _lockReplyUntil;
     private static uint _unlockedChest;
-    private static World? _walkingWorld;
-    private static Microsoft.Xna.Framework.Point _destination;
-    private static (ushort X, ushort Y, short Z, ushort Graphic) _tile;
 
     private static bool Carried(World world, Item item) => !item.IsDestroyed &&
         (item.Container == world.Player.Serial || item.BackpackOrRootContainer == world.Player.Backpack?.Serial);
@@ -342,24 +340,7 @@ internal static class PracticeTrainer
                 break;
             case TrainerUse.Gather:
                 if (player.WeightMax == 0 || player.Weight >= player.WeightMax) return false;
-                if (!FindMiningTile(world, settings.MiningGround))
-                {
-                    var ground = settings.MiningGround;
-                    if (ground == null || ground.Facet != world.MapIndex || player.Pathfinder.AutoWalking ||
-                        Math.Max(Math.Abs(player.X - ground.X), Math.Abs(player.Y - ground.Y)) is <= 2 or > 12)
-                        return Warn(skill);
-                    var tile = world.Map.GetTile(ground.X, ground.Y, false);
-                    if (tile == null || !player.Pathfinder.WalkTo(ground.X, ground.Y, tile.Z, 2))
-                        return Warn(skill);
-                    _walkingWorld = world;
-                    _destination = player.Pathfinder.EndPoint;
-                    _profile = profile;
-                    _skill = skill;
-                    _facet = world.MapIndex;
-                    _phase = Phase.Approach;
-                    _deadline = Time.Ticks + 15000;
-                    return true;
-                }
+                if (!TryPickMiningTile(world, out _)) return Warn(skill);
                 break;
             case TrainerUse.Craft:
                 var supplies = world.Items.Values.Where(i => Carried(world, i)).ToArray();
@@ -436,25 +417,31 @@ internal static class PracticeTrainer
         return name.StartsWith("an ", StringComparison.OrdinalIgnoreCase) ? name[3..] : name;
     }
 
-    private static bool FindMiningTile(World world, TrainerSettings.MiningTile? ground)
+    private static bool TryPickMiningTile(World world, out (ushort X, ushort Y, short Z, ushort Graphic) target)
     {
+        target = default;
         var player = world.Player;
-        if (ground == null || ground.Facet != world.MapIndex) return false;
+        int candidates = 0;
         for (int x = Math.Max(0, player.X - 2); x <= player.X + 2; x++)
             for (int y = Math.Max(0, player.Y - 2); y <= player.Y + 2; y++)
             {
-                if (Math.Abs(x - ground.X) > 6 || Math.Abs(y - ground.Y) > 6) continue;
                 if (Mined.TryGetValue((world.MapIndex, (ushort)x, (ushort)y), out long until) && Time.Ticks < until)
                     continue;
                 for (var tile = world.Map.GetTile(x, y, false); tile != null; tile = tile.TNext)
                 {
-                    if (tile.Graphic != ground.Graphic || (ground.Land ? tile is not Land : tile is not Static)
-                        || Math.Abs(tile.Z - player.Z) > 12 || !LineOfSightHelper.IsVisible(player, tile)) continue;
-                    _tile = (tile.X, tile.Y, tile.Z, ground.Land ? (ushort)0 : tile.Graphic);
-                    return true;
+                    bool eligible = tile switch
+                    {
+                        Land land => !land.TileData.IsWet,
+                        Static rock => StaticFilters.IsCave(rock.OriginalGraphic),
+                        _ => false
+                    };
+                    if (!eligible || Math.Abs(tile.Z - player.Z) > 12 ||
+                        !LineOfSightHelper.IsVisible(player, tile)) continue;
+                    if (Random.Shared.Next(++candidates) == 0)
+                        target = (tile.X, tile.Y, tile.Z, tile is Land ? (ushort)0 : ((Static)tile).OriginalGraphic);
                 }
             }
-        return false;
+        return candidates > 0;
     }
 
     internal static bool Waiting(World world)
@@ -463,12 +450,7 @@ internal static class PracticeTrainer
         if (Time.Ticks < _deadline && world.Player is { IsDead: false } && world.MapIndex == _facet &&
             _profile != null && ReferenceEquals(_profile, ProfileManager.CurrentProfile) &&
             _profile.Trainer.Selected.Contains(_skill!.Id))
-        {
-            if (_phase != Phase.Approach ||
-                (world.Player.Pathfinder.AutoWalking && world.Player.Pathfinder.EndPoint == _destination))
-                return true;
-        }
-        StopApproach();
+            return true;
         _phase = Phase.Idle;
         return false;
     }
@@ -483,8 +465,13 @@ internal static class PracticeTrainer
         TrainerManager.Instance.SkillSent();
         if (mining)
         {
-            Mined[(world.MapIndex, _tile.X, _tile.Y)] = Time.Ticks + 60000;
-            world.TargetManager.Target(_tile.Graphic, _tile.X, _tile.Y, _tile.Z);
+            if (world.Player.Weight >= world.Player.WeightMax || !TryPickMiningTile(world, out var tile))
+            {
+                world.TargetManager.CancelTarget(preserveAutoTarget: true);
+                return true;
+            }
+            Mined[(world.MapIndex, tile.X, tile.Y)] = Time.Ticks + 60000;
+            world.TargetManager.Target(tile.Graphic, tile.X, tile.Y, tile.Z);
         }
         else
         {
@@ -554,16 +541,8 @@ internal static class PracticeTrainer
         GameActions.Print(TazLang.Get("trainer_lock_relock"), Constants.HUE_WARN);
     }
 
-    private static void StopApproach()
-    {
-        if (_walkingWorld?.Player?.Pathfinder is { AutoWalking: true } path && path.EndPoint == _destination)
-            path.StopAutoWalk();
-        _walkingWorld = null;
-    }
-
     internal static void Reset()
     {
-        StopApproach();
         _phase = Phase.Idle;
         _profile = null;
         Warned.Clear();

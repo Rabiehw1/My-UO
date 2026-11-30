@@ -254,15 +254,6 @@ internal static class TrainerTabContent
             case TrainerUse.Unlock:
                 Equipment("trainer_pick_lockpicks", settings.Lockpicks, value => settings.Lockpicks = value);
                 break;
-            case TrainerUse.Gather:
-                AddPicker("trainer_pick_mining_ground", settings.MiningGround == null ? 0u : 1u, picked =>
-                {
-                    if (picked is not GameObject tile || tile is not (Land or Static)) return;
-                    settings.MiningGround = new(World.Instance.MapIndex, tile.X, tile.Y, tile.Graphic, tile is Land);
-                    profile.Save();
-                    refresh();
-                });
-                break;
             case TrainerUse.Craft when skill.Id == "alchemy":
                 foreach (string family in PracticeTrainer.PotionFamilies)
                     setup.Widgets.Add(MyraCheckButton.CreateWithCallback(
