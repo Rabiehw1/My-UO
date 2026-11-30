@@ -346,15 +346,20 @@ namespace ClassicUO.Game.Managers
             }
         }
 
-        public void OnHueTarget(Entity entity)
+        public void OnHueTarget(GameObject obj)
         {
             Mouse.LastLeftButtonClickTime = 0;
 
-            if (entity != null)
+            if (obj == null)
             {
-                _world.TargetManager.Target(entity);
-                GameActions.Print(_world, string.Format(TazLang.Get("item_id0_hue1"), entity.Graphic, entity.Hue));
+                GameActions.PrintUserWarn(_world, TazLang.Get("hue_target_missing"));
+                return;
             }
+
+            _world.TargetManager.Reset();
+            Mouse.CancelDoubleClick = true;
+            UIManager.Add(new InspectorGump(_world, obj));
+            GameActions.Print(_world, string.Format(TazLang.Get("item_id0_hue1"), obj.Graphic, obj.Hue), type: MessageType.System);
         }
     }
 }

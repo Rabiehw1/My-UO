@@ -782,10 +782,13 @@ namespace ClassicUO.Game.Scenes
 
                     case CursorTarget.HueCommandTarget:
 
-                        if (SelectedObject.Object is Entity selectedEntity)
+                        _world.CommandManager.OnHueTarget(lastObj switch
                         {
-                            _world.CommandManager.OnHueTarget(selectedEntity);
-                        }
+                            TextObject text => text.Owner as GameObject,
+                            GameEffect effect when effect.Source != null => effect.Source,
+                            GameObject obj => obj,
+                            _ => null
+                        });
 
                         break;
                     case CursorTarget.IgnorePlayerTarget:

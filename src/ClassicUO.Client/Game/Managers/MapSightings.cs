@@ -28,7 +28,7 @@ public enum MapSightingLayers
     Ignored = 32
 }
 
-internal sealed record MapSighting(int Facet, int X, int Y, string Name, string Details, ushort Graphic, ushort Hue, MapSightingLayers Kind, DateTimeOffset? LastSeen = null, bool? Published = null);
+internal sealed record MapSighting(int Facet, int X, int Y, string Name, string Details, ushort Graphic, ushort Hue, MapSightingLayers Kind, DateTimeOffset? LastSeen = null, bool? Published = null, bool Ignored = false);
 internal sealed record MapTown(string Name, int Facet, int X, int Y, int Radius)
 {
     internal bool Contains(int facet, int x, int y) => Facet == facet
@@ -184,6 +184,8 @@ internal sealed class MapSightings(World world)
 
     internal MapSightingLayers LayerFor(MapSighting sighting)
     {
+        if (sighting.Ignored)
+            return MapSightingLayers.Ignored;
         MapSightingLayers tier = IsMonsterLayer(sighting.Kind) ? TierFor(sighting.Name) : MapSightingLayers.None;
         return tier == MapSightingLayers.None ? sighting.Kind : tier;
     }
@@ -244,9 +246,39 @@ internal sealed class MapSightings(World world)
         return _locations.Values.Where(sighting => sighting.Published == false && LayerFor(sighting) != MapSightingLayers.Ignored);
     }
 
+    internal IEnumerable<MapSighting> IgnoredLocations()
+    {
+        EnsureLoaded();
+        return _locations.Values.Where(sighting => sighting.Ignored);
+    }
+
+    internal bool SetLocationsIgnored(IEnumerable<MapSighting> sightings, bool ignored)
+    {
+        var changed = new Dictionary<LocationKey, MapSighting>();
+        foreach (MapSighting sighting in sightings)
+        {
+            LocationKey key = KeyFor(sighting);
+            if (!_locations.TryGetValue(key, out var latest) || latest.Published != false || latest.Ignored == ignored)
+                continue;
+
+            changed.Add(key, latest);
+            _locations[key] = latest with { Ignored = ignored };
+        }
+
+        if (changed.Count == 0)
+            return true;
+        _dirty = true;
+        if (Flush())
+            return true;
+
+        foreach (var (key, sighting) in changed)
+            _locations[key] = sighting;
+        return false;
+    }
+
     internal bool IsReady(MapSighting sighting) =>
         LayerFor(sighting) is MapSightingLayers.Npcs or MapSightingLayers.Vendors or MapSightingLayers.Bosses or MapSightingLayers.SuperBosses
-        || IsMonsterLayer(sighting.Kind) && TierFor(sighting.Name) == MapSightingLayers.Monsters;
+        || LayerFor(sighting) == MapSightingLayers.Monsters && TierFor(sighting.Name) == MapSightingLayers.Monsters;
 
     internal bool Publish(IEnumerable<MapSighting> sightings, out int count, out MapSightingLayers layers)
     {
@@ -401,7 +433,7 @@ internal sealed class MapSightings(World world)
                     X = existing.X, Y = existing.Y,
                     Kind = Rank(sighting.Kind) >= Rank(existing.Kind) ? sighting.Kind : existing.Kind,
                     Details = sighting.Details.Length >= existing.Details.Length ? sighting.Details : existing.Details,
-                    Published = existing.Published
+                    Published = existing.Published, Ignored = existing.Ignored
                 };
                 _dirty = true;
             }
@@ -417,7 +449,7 @@ internal sealed class MapSightings(World world)
         sighting.Graphic, sighting.Hue, sighting.Name.ToUpperInvariant(),
         IsMonsterLayer(sighting.Kind) ? MapSightingLayers.Monsters : MapSightingLayers.Npcs);
 
-    private static bool IsMonsterLayer(MapSightingLayers kind) =>
+    internal static bool IsMonsterLayer(MapSightingLayers kind) =>
         kind is MapSightingLayers.Monsters or MapSightingLayers.Bosses or MapSightingLayers.SuperBosses;
 
     private static int Rank(MapSightingLayers kind) => kind switch

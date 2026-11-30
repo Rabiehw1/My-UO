@@ -92,8 +92,11 @@ namespace ClassicUO.Game.GameObjects
 
         public bool Equals(Entity e) => e != null && Serial == e.Serial;
 
+        internal ushort? ReceivedHue { get; private set; }
+
         public void FixHue(ushort hue)
         {
+            ReceivedHue = hue;
             ushort fixedColor = (ushort) (hue & 0x3FFF);
 
             if (fixedColor != 0)
@@ -185,6 +188,7 @@ namespace ClassicUO.Game.GameObjects
         public override void Destroy()
         {
             base.Destroy();
+            ReceivedHue = null;
 
             GameActions.SendCloseStatus(World, Serial, HitsRequest >= HitsRequestStatus.Pending);
 

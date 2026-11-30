@@ -7,12 +7,13 @@ using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.IO;
 using ClassicUO.Network;
+using Microsoft.Xna.Framework;
 
 namespace ClassicUO.Game.Managers.Trainer;
 
 internal static class PracticeTrainer
 {
-    private enum Phase { Idle, Target, Menu, Taming }
+    private enum Phase { Idle, MiningWalk, Target, Menu, Taming }
     private sealed record Recipe(string Name, int Skill, int Amount, string Category);
     private sealed record Potion(string Family, ushort Graphic, int Skill, int Amount);
     private static readonly Recipe BlackStaff = new("Black Staff", 94, 10, "Weapons");
@@ -282,6 +283,13 @@ internal static class PracticeTrainer
 
     private static readonly HashSet<uint> AttemptedAnimals = new();
     private static readonly Dictionary<(int, ushort, ushort), long> Mined = new();
+    private static readonly Point[] MiningWalkOffsets =
+    [
+        new(0, -4), new(4, -4), new(4, 0), new(4, 4),
+        new(0, 4), new(-4, 4), new(-4, 0), new(-4, -4)
+    ];
+    private static Pathfinder? _miningPath;
+    private static Point _miningDestination;
     private static readonly HashSet<string> Warned = new();
     private static Phase _phase;
     private static Profile? _profile;
@@ -340,7 +348,9 @@ internal static class PracticeTrainer
                 break;
             case TrainerUse.Gather:
                 if (player.WeightMax == 0 || player.Weight >= player.WeightMax) return false;
-                if (!TryPickMiningTile(world, out _)) return Warn(skill);
+                if (player.Pathfinder.AutoWalking) return false;
+                if (!TryPickMiningTile(world, out _))
+                    return TryWalkForMining(world, profile, skill);
                 break;
             case TrainerUse.Craft:
                 var supplies = world.Items.Values.Where(i => Carried(world, i)).ToArray();
@@ -444,13 +454,55 @@ internal static class PracticeTrainer
         return candidates > 0;
     }
 
+    private static bool TryWalkForMining(World world, Profile profile, TrainerSkill skill)
+    {
+        var player = world.Player;
+        var path = player.Pathfinder;
+        int start = Random.Shared.Next(MiningWalkOffsets.Length);
+        var origin = new Point(player.X, player.Y);
+        for (int i = 0; i < MiningWalkOffsets.Length * 2; i++)
+        {
+            var offset = MiningWalkOffsets[(start + i) % MiningWalkOffsets.Length];
+            // Shorter walks give narrow tunnels another set of destinations.
+            int scale = i < MiningWalkOffsets.Length ? 1 : 2;
+            var destination = origin + new Point(offset.X / scale, offset.Y / scale);
+            if (destination.X < 0 || destination.Y < 0 ||
+                world.Map.GetTile(destination.X, destination.Y, false) == null ||
+                !path.WalkTo(destination.X, destination.Y, player.Z, 0, run: false))
+                continue;
+
+            Warned.Remove(skill.Id);
+            _profile = profile;
+            _skill = skill;
+            _facet = world.MapIndex;
+            _miningPath = path;
+            _miningDestination = path.EndPoint;
+            _phase = Phase.MiningWalk;
+            _deadline = Time.Ticks + 5000;
+            return true;
+        }
+
+        return Warn(skill);
+    }
+
+    private static void StopMiningWalk()
+    {
+        if (_miningPath is { AutoWalking: true } path && path.EndPoint == _miningDestination)
+            path.StopAutoWalk();
+        _miningPath = null;
+    }
+
     internal static bool Waiting(World world)
     {
         if (_phase == Phase.Idle) return false;
         if (Time.Ticks < _deadline && world.Player is { IsDead: false } && world.MapIndex == _facet &&
             _profile != null && ReferenceEquals(_profile, ProfileManager.CurrentProfile) &&
-            _profile.Trainer.Selected.Contains(_skill!.Id))
+            _profile.Trainer.Selected.Contains(_skill!.Id) &&
+            (_phase != Phase.MiningWalk ||
+             (_miningPath is { AutoWalking: true } path && path.EndPoint == _miningDestination &&
+              world.Player.Weight < world.Player.WeightMax)))
             return true;
+        StopMiningWalk();
         _phase = Phase.Idle;
         return false;
     }
@@ -543,6 +595,7 @@ internal static class PracticeTrainer
 
     internal static void Reset()
     {
+        StopMiningWalk();
         _phase = Phase.Idle;
         _profile = null;
         Warned.Clear();

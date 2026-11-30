@@ -98,6 +98,7 @@ public static class ObjectHelpers
                 && (direction & Direction.Up) == mobile.Direction
                 && ((direction & Direction.Running) != 0) == mobile.IsRunning
                 && mobile.Graphic == ((graphic + graphic_inc) & 0x3FFF)
+                && mobile.ReceivedHue == hue
                 && mobile.Hue == GetFixedHue(hue)
                 && mobile.Flags == flagss
             )
@@ -136,6 +137,7 @@ public static class ObjectHelpers
                     && item.IsDamageable == (type == 3)
                     && item.LightID == (byte)direction
                     && (graphic != 0x2006 || item.Layer == (Layer)direction)
+                    && item.ReceivedHue == hue
                     && item.Hue == GetFixedHue(hue)
                     && item.Amount == (count == 0 ? 1 : count)
                     && item.Flags == flagss

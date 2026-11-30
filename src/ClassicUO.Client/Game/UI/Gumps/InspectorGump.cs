@@ -232,7 +232,9 @@ namespace ClassicUO.Game.UI.Gumps
             var dict = new Dictionary<string, string>();
 
             dict["Graphics"] = $"0x{obj.Graphic:X4}";
-            dict["Hue"] = $"{obj.Hue}";
+            dict["Hue"] = $"0x{obj.Hue:X4} ({obj.Hue})";
+            if (obj is Entity entity && entity.ReceivedHue is ushort received)
+                dict[TazLang.Get("inspector_received_hue")] = $"0x{received:X4} ({received})";
             dict["Position"] = $"X={obj.X}, Y={obj.Y}, Z={obj.Z}";
             dict["PriorityZ"] = obj.PriorityZ.ToString();
             dict["Distance"] = obj.Distance.ToString();
