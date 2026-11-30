@@ -880,7 +880,6 @@ namespace ClassicUO.Configuration
 
         public bool UseLastMovedCooldownPosition { get; set => SetProperty(ref field, value); } = true;
         public bool CloseHealthBarIfAnchored { get; set => SetProperty(ref field, value); } = false;
-        [JsonConverter(typeof(Point2Converter))]
         public bool ForceResyncOnHang { get; set => SetProperty(ref field, value); } = false;
         public bool UseOneHPBarForLastAttack { get; set => SetProperty(ref field, value); } = true;
         public bool StackHealthBarsForLastAttack { get; set => SetProperty(ref field, value); } = false;
