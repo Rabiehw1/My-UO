@@ -56,7 +56,7 @@ internal sealed partial class DetachedMapMarkers
         var sightings = _map.MapWorld.MapSightings;
         var profile = ProfileManager.CurrentProfile;
         var search = new MyraInputBox { HintText = TazLang.Get("detached_map_sighting_search") };
-        var filter = Choice(new[] { "all", "ready", "review", "ignored" }.Select(key => TazLang.Get($"detached_map_sighting_{key}")), 0);
+        var filter = Choice(new[] { "all", "ready", "review", "vendors", "ignored" }.Select(key => TazLang.Get($"detached_map_sighting_{key}")), 0);
         var rows = new VerticalStackPanel();
         var list = new ScrollViewer { Height = 165, Content = rows };
         var summary = Label("");
@@ -72,7 +72,7 @@ internal sealed partial class DetachedMapMarkers
         var ignoreNames = DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_sighting_ignore_names"));
         var selected = new HashSet<MapSighting>();
         MapSighting[] matches = [];
-        bool ShowingIgnored() => filter.ListView.SelectedIndex == 3;
+        bool ShowingIgnored() => filter.ListView.SelectedIndex == 4;
 
         _content.Widgets.Add(Row(
             DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_back"), ShowSightings),
@@ -202,6 +202,7 @@ internal sealed partial class DetachedMapMarkers
                 {
                     1 => sightings.IsReady(sighting),
                     2 => !sightings.IsReady(sighting),
+                    3 => sightings.LayerFor(sighting) == MapSightingLayers.Vendors,
                     _ => true
                 })).OrderBy(sighting => sighting.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(sighting => sighting.Facet).ThenBy(sighting => sighting.X).ThenBy(sighting => sighting.Y)

@@ -207,7 +207,7 @@ internal sealed class MapSightings(World world)
     {
         string name = PlainLabel(sighting.Name);
         string details = PlainLabel(sighting.Details);
-        var layer = LayerFor(sighting);
+        var layer = sighting.Ignored ? sighting.Kind : LayerFor(sighting);
         string category = TazLang.Get(layer switch
         {
             MapSightingLayers.Vendors => "detached_map_sighting_vendor",
@@ -346,14 +346,19 @@ internal sealed class MapSightings(World world)
 
     private void Observe(Mobile mobile, bool confirmedVendor, long now)
     {
-        if (mobile == world.Player || mobile.IsPlayer || mobile.InParty || mobile.IsRenamable || mobile.IsDead
+        if (mobile == world.Player || mobile.IsPlayer || mobile.InParty || (!confirmedVendor && mobile.IsRenamable) || mobile.IsDead
             || mobile.IsDestroyed || mobile.Distance > world.ClientViewRange)
             return;
 
         bool hasProperties = world.OPL.TryGetNameAndData(mobile.Serial, out string? propertyName, out string? properties);
         string name = CleanName(string.IsNullOrWhiteSpace(propertyName) ? mobile.Name : propertyName);
         bool person = Mobile.IsHumanBody(mobile.Graphic);
-        string classification = $"{name} {mobile.Title} {properties}";
+        // Some shards put the profession on the mobile name while the property list
+        // supplies a plain name, or include the profession on a separate formatted line.
+        string classification = PlainLabel($"{mobile.Name} {propertyName} {mobile.Title} {properties}");
+        string? trade = person || mobile.NotorietyFlag == NotorietyFlag.Invulnerable
+            ? TradeRoles.FirstOrDefault(role => HasRole(classification, [role]))
+            : null;
         bool superBoss = HasRole(classification, SuperBossRoles);
         bool boss = superBoss || HasRole(classification, BossRoles);
         if (!confirmedVendor && !boss && (!person && IsAnimal(name)
@@ -375,9 +380,8 @@ internal sealed class MapSightings(World world)
             return;
 
         string details = CleanName(string.IsNullOrWhiteSpace(mobile.Title) ? properties : mobile.Title);
-        string? trade = person && !boss ? TradeRoles.FirstOrDefault(role => HasRole(classification, [role])) : null;
         MapSightingLayers kind;
-        if (confirmedVendor || trade != null)
+        if (confirmedVendor || (!boss && trade != null))
         {
             kind = MapSightingLayers.Vendors;
             if (trade != null && !HasRole($"{name} {details}", [trade]))
