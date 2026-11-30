@@ -112,15 +112,6 @@ public static class MiscTab
                     search: new SearchMetadata(TazLang.Get("mog_general_changevolume"), Keywords: [TazLang.Get("mog_kw_skills"), TazLang.Get("mog_kw_volume")])
                 )
             ).WithSearch(new SearchMetadata(TazLang.Get("mog_misctab_label"), [TazLang.Get("mog_kw_misc")], [TazLang.Get("mog_kw_skills")])),
-            OptionsUi.CheckBoxGroup(
-                new PropertyBinder(new Accessor<bool>(() => profile.DisplaySkillBarOnChange), TazLang.Get("mog_misctab_displayprogressbaronskillchanges")),
-                Option.InputField(
-                    TazLang.Get("uicommons_format"),
-                    new Accessor<string>(() => profile.SkillBarFormat, s => profile.SkillBarFormat = s),
-                    TazLang.Get("mog_misctab_skillprogressbarformattooltip"),
-                    new SearchMetadata(TazLang.Get("uicommons_format"), Keywords: [TazLang.Get("mog_kw_skill"), TazLang.Get("mog_kw_format")])
-                )
-            ).WithSearch(new SearchMetadata(TazLang.Get("mog_misctab_label"), [TazLang.Get("mog_kw_misc")], [TazLang.Get("mog_kw_skill")])),
             Option.Checkbox(
                 TazLang.Get("mog_general_shiftcontext"),
                 new Accessor<bool>(() => profile.HoldShiftForContext),

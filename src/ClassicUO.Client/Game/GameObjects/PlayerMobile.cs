@@ -32,14 +32,6 @@ namespace ClassicUO.Game.GameObjects
             Walker = new WalkerManager(this);
             Pathfinder = new Pathfinder(world);
 
-            EventSink.SkillValueChangedEvent += (s, e) =>
-            {
-                if (ProfileManager.CurrentProfile.DisplaySkillBarOnChange)
-                {
-                    SkillProgressBar.QueManager.AddSkill(world, e.Index);
-                }
-            };
-
             IsPlayer = true;
         }
 

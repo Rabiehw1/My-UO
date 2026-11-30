@@ -511,7 +511,6 @@ namespace ClassicUO.Game.Scenes
 
             _world.CommandManager.UnRegisterAll();
             _world.Weather.Reset();
-            SkillProgressBar.QueManager.Reset();
             UIManager.Clear();
             _world.Clear();
             _world.ChatManager.Clear();

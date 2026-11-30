@@ -826,8 +826,6 @@ namespace ClassicUO.Configuration
         #endregion
 
         public string TooltipHeaderFormat { get; set => SetProperty(ref field, value); } = "/c[yellow]{0}";
-        public bool DisplaySkillBarOnChange { get; set => SetProperty(ref field, value); } = true;
-        public string SkillBarFormat { get; set => SetProperty(ref field, value); } = "{0}: {1} / {2}";
         public bool DisplayRadius { get; set => SetProperty(ref field, value); } = false;
         public int DisplayRadiusDistance { get; set => SetProperty(ref field, value); } = 10;
         public ushort DisplayRadiusHue { get; set => SetProperty(ref field, value); } = 22;
@@ -883,7 +881,6 @@ namespace ClassicUO.Configuration
         public bool UseLastMovedCooldownPosition { get; set => SetProperty(ref field, value); } = true;
         public bool CloseHealthBarIfAnchored { get; set => SetProperty(ref field, value); } = false;
         [JsonConverter(typeof(Point2Converter))]
-        public Point SkillProgressBarPosition { get; set => SetProperty(ref field, value); } = Point.Zero;
         public bool ForceResyncOnHang { get; set => SetProperty(ref field, value); } = false;
         public bool UseOneHPBarForLastAttack { get; set => SetProperty(ref field, value); } = true;
         public bool StackHealthBarsForLastAttack { get; set => SetProperty(ref field, value); } = false;

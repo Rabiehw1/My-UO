@@ -112,8 +112,7 @@ internal static class UpdateSkills
                                     || skill.ValueFixed / deltaThreshold != realVal / deltaThreshold
                                 )
                             )
-                                GameActions.Print(
-                                    world,
+                                world.Journal.Add(
                                     string.Format(
                                         TazLang.Get("your_skill_in0_has1_by2_it_is_now3"),
                                         skill.Name,
@@ -124,9 +123,10 @@ internal static class UpdateSkills
                                         skill.Value + change
                                     ),
                                     0x58,
-                                    MessageType.System,
-                                    3,
-                                    false
+                                    "System",
+                                    TextType.SYSTEM,
+                                    isunicode: false,
+                                    messageType: MessageType.System
                                 );
                         }
 
