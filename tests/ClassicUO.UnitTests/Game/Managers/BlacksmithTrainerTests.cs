@@ -37,6 +37,26 @@ public class BlacksmithTrainerTests
     public void RanksVerifiedIngotsWithSevenPointMargin(int skill, int hue, int expected) =>
         Assert.Equal(expected, BlacksmithTrainer.MetalRank(skill, (ushort)hue));
 
+    [Fact]
+    public void BetaRanksCrateOnlyMetalListedOnLaterPage()
+    {
+        string[] firstPage = ["Bronze Ingot (9975)", "Dull Copper Ingot (10000)"];
+        string[] laterPage = ["Azurite Ingot (10000)", "Platinum Ingot (10000)", "Silverrock Ingot (10,000)"];
+
+        Assert.Equal((ushort)0x03EA, BlacksmithTrainer.BestBetaMaterial(1050, 25, firstPage)?.Hue);
+        Assert.Equal((ushort)0x03E9, BlacksmithTrainer.BestBetaMaterial(1050, 25, laterPage)?.Hue);
+    }
+
+    [Fact]
+    public void BetaSkipsMissingOrInsufficientMetalsAndRespectsSkill()
+    {
+        string[] rows = ["Bronze Ingot (25)", "Silverrock Ingot (24)", "Azurite Ingot (10000)"];
+
+        Assert.Equal((ushort)0x045E, BlacksmithTrainer.BestBetaMaterial(1050, 25, rows)?.Hue);
+        Assert.Null(BlacksmithTrainer.BestBetaMaterial(969, 25, rows));
+        Assert.Null(BlacksmithTrainer.BestBetaMaterial(1050, 25, ["Choose a Material"]));
+    }
+
     [Theory]
     [InlineData("Breastplate", 0x1415, true)]
     [InlineData("Breastplate", 0x1416, true)]

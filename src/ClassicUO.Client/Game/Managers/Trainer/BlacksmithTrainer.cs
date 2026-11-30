@@ -111,7 +111,11 @@ internal static class BlacksmithTrainer
     private static Gump? _betaMaterialGump;
     private static BetaButton[] _betaButtons = [];
     private static string? _betaLastGump;
-    private static readonly HashSet<string> SeenBetaPages = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<int, string> SeenBetaPages = new();
+    private static int _betaSkill, _betaPage, _bestBetaPage, _bestBetaRank;
+    private static bool _returningToBetaMaterial;
+    private static readonly Dictionary<string, ushort> BetaMetalHues = BetaMetalNames.ToDictionary(
+        entry => entry.Value, entry => entry.Key, StringComparer.OrdinalIgnoreCase);
     private static Recipe? _pending;
 
     internal static bool UsesBetaGump(World world) =>
@@ -209,21 +213,23 @@ internal static class BlacksmithTrainer
             return Warn(world, "trainer_smith_tongs");
 
         Item? best = null;
-        int highest = -1;
-        foreach (Item item in world.Items.Values)
+        if (!beta)
         {
-            if (!IsIngotInBag(item, bag.Serial) || item.Amount < recipe.Ingots ||
-                (beta && !BetaMetalNames.ContainsKey(item.Hue)))
-                continue;
-            int rank = MetalRank(value, item.Hue);
-            if (rank < 0 || rank < highest || (rank == highest && best != null && item.Amount <= best.Amount))
-                continue;
+            int highest = -1;
+            foreach (Item item in world.Items.Values)
+            {
+                if (!IsIngotInBag(item, bag.Serial) || item.Amount < recipe.Ingots)
+                    continue;
+                int rank = MetalRank(value, item.Hue);
+                if (rank < 0 || rank < highest || (rank == highest && best != null && item.Amount <= best.Amount))
+                    continue;
 
-            best = item;
-            highest = rank;
+                best = item;
+                highest = rank;
+            }
+            if (best == null)
+                return Warn(world, "trainer_smith_stock");
         }
-        if (best == null)
-            return Warn(world, "trainer_smith_stock");
         if (beta && UIManager.Gumps.OfType<Gump>().Any(gump => IsBetaGump(world, gump) &&
             gump.FindControls<Button>().Any(button => button.ButtonID is 910008 or 5141 or 900010 or 900005)))
             return Warn(world, "trainer_smith_beta_open");
@@ -231,8 +237,8 @@ internal static class BlacksmithTrainer
         _warning = null;
         _pending = recipe;
         _tool = toolSerial;
-        _stack = best.Serial;
-        _metalHue = best.Hue;
+        _stack = best?.Serial ?? 0;
+        _metalHue = best?.Hue ?? 0;
         _bag = bag.Serial;
         _categoryDepth = 0;
         _deadline = Time.Ticks + 5000;
@@ -240,6 +246,10 @@ internal static class BlacksmithTrainer
         _betaStep = BetaStep.Armor;
         if (beta)
         {
+            _betaSkill = value;
+            _betaPage = 0;
+            _bestBetaRank = -1;
+            _returningToBetaMaterial = false;
             _betaWorld = world;
             _betaBeforeHammer = UIManager.GetGumpServer(player.LastGumpID);
             world.ServerGumpReceived += ObserveBetaGump;
@@ -342,12 +352,6 @@ internal static class BlacksmithTrainer
         int button = ExpectedBetaButton();
         if (_betaStep == BetaStep.Craft)
         {
-            if (CountMetal(world) < _pending!.Ingots)
-            {
-                Pause(world, "trainer_smith_stock");
-                return;
-            }
-
             BeginOutputWait(world, 0);
         }
         else
@@ -375,31 +379,108 @@ internal static class BlacksmithTrainer
             .Select(label => (label.Control, Text: System.Text.RegularExpressions.Regex.Replace(label.Text, "<[^>]*>", "").Trim()))
             .OrderBy(label => label.Control.Y)
             .ToArray();
-        string material = BetaMetalNames[_metalHue] + " Ingot";
-        var choice = labels.FirstOrDefault(label => label.Text.StartsWith(material + " ", StringComparison.OrdinalIgnoreCase) ||
-            label.Text.Equals(material, StringComparison.OrdinalIgnoreCase));
-
-        var button = choice.Control == null ? null : MatchingBetaButton(gump, choice.Control);
-        if (button is { Replies: true } materialButton)
-        {
-            _betaStep = BetaStep.Craft;
-            _deadline = Time.Ticks + 5000;
-            ReplyBeta(world, gump, materialButton.Id);
+        var next = labels.FirstOrDefault(label => label.Text.Equals("Next Page", StringComparison.OrdinalIgnoreCase));
+        var previous = labels.FirstOrDefault(label => label.Text.Equals("Previous Page", StringComparison.OrdinalIgnoreCase));
+        string[] rows = labels.Select(label => label.Text)
+            .Where(text => text.Contains(" Ingot", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (rows.Length == 0 && next.Control == null && previous.Control == null &&
+            !labels.Any(label => label.Text.Equals("Choose a Material", StringComparison.OrdinalIgnoreCase)))
             return;
+
+        string pageIdentity = string.Join("\n", rows);
+        if (!_returningToBetaMaterial)
+        {
+            if (SeenBetaPages.Count >= 16 || SeenBetaPages.ContainsValue(pageIdentity))
+            {
+                Pause(world, "trainer_smith_beta_material");
+                return;
+            }
+            SeenBetaPages[_betaPage] = pageIdentity;
+
+            var available = BestBetaMaterial(_betaSkill, _pending!.Ingots, rows);
+            if (available is { } candidate && candidate.Rank > _bestBetaRank)
+            {
+                _bestBetaRank = candidate.Rank;
+                _bestBetaPage = _betaPage;
+                _metalHue = candidate.Hue;
+            }
+
+            if (next.Control != null)
+            {
+                NavigateBetaMaterials(world, gump, next.Control, 1);
+                return;
+            }
+            if (_bestBetaRank < 0)
+            {
+                Pause(world, "trainer_smith_beta_stock");
+                return;
+            }
+            _returningToBetaMaterial = true;
         }
 
-        var firstMetal = labels.FirstOrDefault(label => label.Text.Contains(" Ingot", StringComparison.OrdinalIgnoreCase));
-        if (firstMetal.Control == null)
-            return;
-
-        var next = labels.FirstOrDefault(label => label.Text.Equals("Next Page", StringComparison.OrdinalIgnoreCase));
-        var nextButton = next.Control == null ? null : MatchingBetaButton(gump, next.Control);
-        if (nextButton is not { } pageButton || !SeenBetaPages.Add(firstMetal.Text))
+        if (!SeenBetaPages.TryGetValue(_betaPage, out string? scannedPage) || scannedPage != pageIdentity)
         {
             Pause(world, "trainer_smith_beta_material");
             return;
         }
 
+        if (_betaPage > _bestBetaPage)
+        {
+            NavigateBetaMaterials(world, gump, previous.Control, -1);
+            return;
+        }
+
+        var choice = labels.FirstOrDefault(label => BetaMaterialHue(label.Text, _pending!.Ingots) == _metalHue);
+        if (choice.Control == null || MatchingBetaButton(gump, choice.Control) is not { Replies: true } materialButton)
+        {
+            Pause(world, "trainer_smith_beta_material");
+            return;
+        }
+
+        _betaStep = BetaStep.Craft;
+        _deadline = Time.Ticks + 5000;
+        ReplyBeta(world, gump, materialButton.Id);
+    }
+
+    internal static (ushort Hue, int Rank)? BestBetaMaterial(int skill, int ingots, IEnumerable<string> rows)
+    {
+        (ushort Hue, int Rank)? best = null;
+        foreach (string row in rows)
+        {
+            if (BetaMaterialHue(row, ingots) is not { } hue)
+                continue;
+
+            int rank = MetalRank(skill, hue);
+            if (rank >= 0 && (best == null || rank > best.Value.Rank))
+                best = (hue, rank);
+        }
+        return best;
+    }
+
+    private static ushort? BetaMaterialHue(string label, int ingots)
+    {
+        int suffix = label.IndexOf(" Ingot", StringComparison.OrdinalIgnoreCase);
+        if (suffix <= 0 || !BetaMetalHues.TryGetValue(label[..suffix].Trim(), out ushort hue))
+            return null;
+
+        int start = label.IndexOf('(', suffix);
+        if (start < 0)
+            return hue;
+
+        int end = label.IndexOf(')', start + 1);
+        return end > start && int.TryParse(label[(start + 1)..end].Replace(",", ""), out int count) && count >= ingots
+            ? hue : null;
+    }
+
+    private static void NavigateBetaMaterials(World world, Gump gump, Control? label, int direction)
+    {
+        if (label == null || MatchingBetaButton(gump, label) is not { } pageButton)
+        {
+            Pause(world, "trainer_smith_beta_material");
+            return;
+        }
+
+        _betaPage += direction;
         _deadline = Time.Ticks + 5000;
         if (pageButton.Replies)
             ReplyBeta(world, gump, pageButton.Id);
@@ -437,7 +518,8 @@ internal static class BlacksmithTrainer
             if (IsPlate(_pending!.Name, item.Graphic, graphic))
                 ExistingPieces.Add(item.Serial);
 
-        _stockBefore = CountMetal(world);
+        if (!_beta)
+            _stockBefore = CountMetal(world);
         _recovery = Recovery.AwaitPiece;
         _deadline = Time.Ticks + 15000;
         _nextCheck = Time.Ticks + 350;
@@ -536,7 +618,7 @@ internal static class BlacksmithTrainer
     {
         if (_recovery == Recovery.AwaitIngots)
         {
-            if (world.Items.Get(_piece) == null && CountMetal(world) > _stockAfterCraft)
+            if (world.Items.Get(_piece) == null && (_beta || CountMetal(world) > _stockAfterCraft))
                 Reset();
             return;
         }
@@ -556,9 +638,12 @@ internal static class BlacksmithTrainer
         }
         if (piece == null)
             return;
-        _stockAfterCraft = CountMetal(world);
-        if (_stockAfterCraft > _stockBefore - _pending!.Ingots)
-            return;
+        if (!_beta)
+        {
+            _stockAfterCraft = CountMetal(world);
+            if (_stockAfterCraft > _stockBefore - _pending!.Ingots)
+                return;
+        }
         uint smeltTool = ProfileManager.CurrentProfile.Trainer.SmeltTool;
         var tool = world.Items.Get(smeltTool);
         if (NearbyForge(world) == null || tool == null || !IsTongs(tool.Graphic) || (tool.Container != world.Player.Serial && tool.BackpackOrRootContainer != _bag))
