@@ -104,7 +104,7 @@ internal static class BlacksmithTrainer
     private const int BetaReplyDelayMs = 500;
     private static BetaStep _betaStep;
     private static long _betaReplyAt;
-    private readonly record struct BetaButton(int X, int Y, int Page, int Id, bool Replies, int ToPage);
+    internal readonly record struct BetaButton(int X, int Y, int Page, int Id, bool Replies, int ToPage);
     private static World? _betaWorld;
     private static Gump? _betaGump;
     private static Gump? _betaBeforeHammer;
@@ -320,7 +320,7 @@ internal static class BlacksmithTrainer
         _betaMaterialGump = gump;
     }
 
-    private static IEnumerable<BetaButton> ReadBetaButtons(string layout)
+    internal static IEnumerable<BetaButton> ReadBetaButtons(string layout)
     {
         int page = 0;
         foreach (string command in layout.Split('\n'))

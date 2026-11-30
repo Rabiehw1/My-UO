@@ -16,7 +16,7 @@ internal static class TailoringTrainer
     private static Step _step;
     private static readonly HashSet<uint> Existing = new();
     private static Profile? _profile;
-    private static bool _paused;
+    private static bool _paused, _betaOutput;
     private static uint _tool, _leather, _unstitch, _piece, _player;
     private static int _initialAmount;
     private static long _ready, _deadline;
@@ -168,6 +168,7 @@ internal static class TailoringTrainer
     internal static void Reset()
     {
         _paused = false;
+        _betaOutput = false;
         _warning = null;
         _profile = null;
         _step = Step.Idle;
@@ -225,14 +226,36 @@ internal static class TailoringTrainer
         return false;
     }
 
+    internal static int BetaTunicDifficulty(ushort hue) =>
+        Minimum(Armor[^1], hue);
+
+    internal static bool CanRecoverBeta(World world) =>
+        !_paused && Carried(world, ProfileManager.CurrentProfile.Trainer.UnstitchTool) != null;
+
+    internal static void AwaitBetaTunic(World world, ushort hue)
+    {
+        _betaOutput = true;
+        _profile = ProfileManager.CurrentProfile;
+        _player = world.Player.Serial;
+        _unstitch = _profile.Trainer.UnstitchTool;
+        _hue = hue;
+        _path = ["Studded Tunic"];
+        _menuGraphic = 0;
+        Existing.Clear();
+        foreach (Item item in world.Items.Values)
+            Existing.Add(item.Serial);
+        Advance(Step.Craft, 4000);
+    }
+
     private static uint NewPiece(World world)
     {
         uint found = 0;
         foreach (var item in world.Items.Values)
         {
             if (Existing.Contains(item.Serial) || Carried(world, item.Serial) == null ||
-                !MatchesOutput(item.Graphic, item.Hue, _menuGraphic == 0 ? item.GetNormalizedName(false) : "",
-                    _menuGraphic, _hue, _path[^1]))
+                !(_betaOutput ? item.Hue == _hue && item.Graphic is 0x13DB or 0x13E2
+                    : MatchesOutput(item.Graphic, item.Hue, _menuGraphic == 0 ? item.GetNormalizedName(false) : "",
+                        _menuGraphic, _hue, _path[^1])))
                 continue;
             if (found != 0)
                 return 0;
@@ -272,7 +295,7 @@ internal static class TailoringTrainer
         {
             case Step.Craft:
                 _piece = NewPiece(world);
-                if (_piece == 0 || (Carried(world, _leather)?.Amount ?? 0) >= _initialAmount)
+                if (_piece == 0 || (!_betaOutput && (Carried(world, _leather)?.Amount ?? 0) >= _initialAmount))
                     break;
                 if (TrainerSkillUser.CursorBusy(world) || Carried(world, _unstitch) == null)
                     break;

@@ -101,6 +101,7 @@ internal sealed class TrainerManager
         BeggingTrainer.Reset();
         TailoringTrainer.Reset();
         BlacksmithTrainer.Reset();
+        BetaCraftTrainer.Reset();
         _profile = null;
         EventSink.RawMessageReceived -= OnMessage;
         if (announce)
@@ -126,7 +127,7 @@ internal sealed class TrainerManager
             Stop();
             return;
         }
-        if (PracticeTrainer.Waiting(world) || InscriptionTrainer.Waiting(world) || FishingTrainer.Waiting(world) || BardTrainer.Waiting(world) || BeggingTrainer.Waiting(world) || TailoringTrainer.Waiting(world) || BlacksmithTrainer.Waiting(world) || LumberjackTrainer.Waiting(world))
+        if (BetaCraftTrainer.Waiting(world) || PracticeTrainer.Waiting(world) || InscriptionTrainer.Waiting(world) || FishingTrainer.Waiting(world) || BardTrainer.Waiting(world) || BeggingTrainer.Waiting(world) || TailoringTrainer.Waiting(world) || BlacksmithTrainer.Waiting(world) || LumberjackTrainer.Waiting(world))
             return;
 
         if (_closeListUntil != 0)

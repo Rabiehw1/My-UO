@@ -40,6 +40,9 @@ internal static class TrainerSkillUser
     public static bool Use(World world, TrainerSkill skill, uint target)
     {
         PlayerMobile player = world.Player!;
+        if (BetaCraftTrainer.Supports(skill.Id) && BlacksmithTrainer.UsesBetaGump(world))
+            return BetaCraftTrainer.Begin(world, skill, target);
+
         switch (skill.Use)
         {
             case TrainerUse.Entice:
