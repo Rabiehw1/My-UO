@@ -58,6 +58,20 @@ public class BlacksmithTrainerTests
     }
 
     [Theory]
+    [InlineData("Silverrock Ingot (74)", 2)]
+    [InlineData("Silverrock Ingot (10,000)", 400)]
+    [InlineData("Silverrock Ingot", 1)]
+    public void BetaBudgetsWholeCraftAttemptsFromDisplayedCount(string row, int expected) =>
+        Assert.Equal(expected, BlacksmithTrainer.BestBetaMaterial(1050, 25, [row])?.Attempts);
+
+    [Fact]
+    public void BetaRescansWhenSkillUnlocksAHigherMetal()
+    {
+        Assert.Equal(98, BlacksmithTrainer.HighestEligibleBetaRank(1069));
+        Assert.Equal(100, BlacksmithTrainer.HighestEligibleBetaRank(1070));
+    }
+
+    [Theory]
     [InlineData("Breastplate", 0x1415, true)]
     [InlineData("Breastplate", 0x1416, true)]
     [InlineData("Breastplate", 0x1C04, false)]

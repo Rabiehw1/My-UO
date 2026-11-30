@@ -114,6 +114,10 @@ internal static class BlacksmithTrainer
     private static readonly Dictionary<int, string> SeenBetaPages = new();
     private static int _betaSkill, _betaPage, _bestBetaPage, _bestBetaRank;
     private static bool _returningToBetaMaterial;
+    private sealed record BetaStock(uint Tool, ushort Hue, int SkillTier, int Attempts);
+    private static BetaStock? _betaStock;
+    private static bool _reuseBetaMaterial;
+
     private static readonly Dictionary<string, ushort> BetaMetalHues = BetaMetalNames.ToDictionary(
         entry => entry.Value, entry => entry.Key, StringComparer.OrdinalIgnoreCase);
     private static Recipe? _pending;
@@ -148,8 +152,13 @@ internal static class BlacksmithTrainer
             skillFixed >= (minimum + TrainingMargin) * 10 ? minimum : -1;
     }
 
-    internal static void Reset()
+    internal static void Reset() => Reset(keepBetaStock: false);
+
+    private static void Reset(bool keepBetaStock)
     {
+        if (!keepBetaStock)
+            _betaStock = null;
+        _reuseBetaMaterial = false;
         if (!_beta && _pending != null && TargetManager.NextAutoTarget.TargetSerial == _stack &&
             TargetManager.NextAutoTarget.ExpiresAt == _cursorExpiry)
             TargetManager.NextAutoTarget.Clear();
@@ -172,6 +181,12 @@ internal static class BlacksmithTrainer
             Reset();
         else if (Time.Ticks >= _deadline)
         {
+            if (_reuseBetaMaterial && _recovery == Recovery.AwaitPiece)
+            {
+                // The cached stock or server selection may have changed since the last scan.
+                Reset();
+                return false;
+            }
             if (_beta && _recovery == Recovery.None)
                 Log.Warn($"Beta Blacksmithy timed out at {_betaStep}. Last gump: {_betaLastGump ?? "none"}.");
             Pause(world, _recovery == Recovery.None ? "trainer_smith_timeout" : "trainer_smith_recovery_timeout");
@@ -247,6 +262,12 @@ internal static class BlacksmithTrainer
         if (beta)
         {
             _betaSkill = value;
+            _reuseBetaMaterial = _betaStock is { Attempts: > 0 } stock &&
+                stock.Tool == toolSerial && stock.SkillTier == HighestEligibleBetaRank(value);
+            if (_reuseBetaMaterial)
+                _metalHue = _betaStock!.Hue;
+            else
+                _betaStock = null;
             _betaPage = 0;
             _bestBetaRank = -1;
             _returningToBetaMaterial = false;
@@ -352,11 +373,13 @@ internal static class BlacksmithTrainer
         int button = ExpectedBetaButton();
         if (_betaStep == BetaStep.Craft)
         {
+            if (_betaStock is { } stock)
+                _betaStock = stock with { Attempts = stock.Attempts - 1 };
             BeginOutputWait(world, 0);
         }
         else
         {
-            _betaStep++;
+            _betaStep = _betaStep == BetaStep.Plate && _reuseBetaMaterial ? BetaStep.Craft : _betaStep + 1;
             _deadline = Time.Ticks + 5000;
         }
 
@@ -430,34 +453,38 @@ internal static class BlacksmithTrainer
             return;
         }
 
-        var choice = labels.FirstOrDefault(label => BetaMaterialHue(label.Text, _pending!.Ingots) == _metalHue);
+        var choice = labels.FirstOrDefault(label => ReadBetaMaterial(label.Text, _pending!.Ingots)?.Hue == _metalHue);
         if (choice.Control == null || MatchingBetaButton(gump, choice.Control) is not { Replies: true } materialButton)
         {
             Pause(world, "trainer_smith_beta_material");
             return;
         }
 
+        var selected = ReadBetaMaterial(choice.Text, _pending!.Ingots)!.Value;
+        _betaStock = new BetaStock(_tool, selected.Hue, HighestEligibleBetaRank(_betaSkill), selected.Attempts);
         _betaStep = BetaStep.Craft;
         _deadline = Time.Ticks + 5000;
         ReplyBeta(world, gump, materialButton.Id);
     }
 
-    internal static (ushort Hue, int Rank)? BestBetaMaterial(int skill, int ingots, IEnumerable<string> rows)
+    internal static (ushort Hue, int Rank, int Attempts)? BestBetaMaterial(int skill, int ingots, IEnumerable<string> rows)
     {
-        (ushort Hue, int Rank)? best = null;
+        (ushort Hue, int Rank, int Attempts)? best = null;
         foreach (string row in rows)
         {
-            if (BetaMaterialHue(row, ingots) is not { } hue)
+            if (ReadBetaMaterial(row, ingots) is not { } material)
                 continue;
 
-            int rank = MetalRank(skill, hue);
+            int rank = MetalRank(skill, material.Hue);
             if (rank >= 0 && (best == null || rank > best.Value.Rank))
-                best = (hue, rank);
+                best = (material.Hue, rank, material.Attempts);
         }
         return best;
     }
 
-    private static ushort? BetaMaterialHue(string label, int ingots)
+    internal static int HighestEligibleBetaRank(int skill) => BetaMetalNames.Keys.Max(hue => MetalRank(skill, hue));
+
+    private static (ushort Hue, int Attempts)? ReadBetaMaterial(string label, int ingots)
     {
         int suffix = label.IndexOf(" Ingot", StringComparison.OrdinalIgnoreCase);
         if (suffix <= 0 || !BetaMetalHues.TryGetValue(label[..suffix].Trim(), out ushort hue))
@@ -465,11 +492,11 @@ internal static class BlacksmithTrainer
 
         int start = label.IndexOf('(', suffix);
         if (start < 0)
-            return hue;
+            return (hue, 1);
 
         int end = label.IndexOf(')', start + 1);
         return end > start && int.TryParse(label[(start + 1)..end].Replace(",", ""), out int count) && count >= ingots
-            ? hue : null;
+            ? (hue, count / ingots) : null;
     }
 
     private static void NavigateBetaMaterials(World world, Gump gump, Control? label, int direction)
@@ -619,7 +646,7 @@ internal static class BlacksmithTrainer
         if (_recovery == Recovery.AwaitIngots)
         {
             if (world.Items.Get(_piece) == null && (_beta || CountMetal(world) > _stockAfterCraft))
-                Reset();
+                Reset(keepBetaStock: _beta);
             return;
         }
         if (_recovery != Recovery.AwaitPiece || TrainerSkillUser.CursorBusy(world))
