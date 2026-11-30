@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using ClassicUO.Configuration;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers.Trainer;
 using ClassicUO.Game.UI.Controls;
@@ -64,9 +65,8 @@ internal sealed class MageCraft(World world)
         }
 
         _player = player.Serial;
-        string? server = world.ServerName;
-        _liveOmega = server?.Contains("Omega", StringComparison.OrdinalIgnoreCase) == true &&
-            !server.Contains("Beta", StringComparison.OrdinalIgnoreCase);
+        _liveOmega = MageCraftMenu.IsOmegaLive(world.ServerName, ProfileManager.CurrentProfile?.ServerName,
+            Settings.GlobalSettings.LastServerName, Settings.GlobalSettings.IP);
         _made = _remaining = 0;
         _requested = _orders.Sum(order => order.Quantity);
         _lastIssue = null;
@@ -166,23 +166,28 @@ internal sealed class MageCraft(World world)
         {
             MageCraftTool.Spellbook => (item.OriginalGraphic is 0x0EFA or 0x0EFB) &&
                 !ShardSpells.ShardSpellCaster.Instance.Settings.BookSerials.ContainsValue(item.Serial),
-            MageCraftTool.Mortar => item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle") ||
-                (_liveOmega && HasName(item, "Mortar")),
+            MageCraftTool.Mortar => _liveOmega
+                ? MatchesItemType(item, 0x0E9B, 0)
+                : item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
             _ => HasName(item, "Heating Stand")
         }));
         var starter = supplies.Where(item => recipe.StarterGraphic != 0
-                ? item.OriginalGraphic == recipe.StarterGraphic ||
-                  (_liveOmega && recipe.Tool == MageCraftTool.Mortar && HasName(item, recipe.Starter))
+                ? _liveOmega && recipe.Tool == MageCraftTool.Mortar
+                    ? MatchesItemType(item, recipe.StarterGraphic, 0)
+                    : item.OriginalGraphic == recipe.StarterGraphic
                 : HasName(item, recipe.Starter))
             .OrderByDescending(item => item.Amount).FirstOrDefault();
-        bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => item.OriginalGraphic == 0x0F0E ||
-            (_liveOmega && (HasName(item, "Empty Bottle") || HasName(item, "Bottle"))));
-        if (tool == null || starter == null || !hasBottle)
+        bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => _liveOmega
+            ? MatchesItemType(item, 0x0F0E, 0) : item.OriginalGraphic == 0x0F0E);
+        string? missingIngredient = _liveOmega && recipe.Tool == MageCraftTool.HeatingStand
+            ? MissingLiveIngredient(recipe, supplies) : null;
+        if (tool == null || starter == null || !hasBottle || missingIngredient != null)
         {
             if (LookInUnopenedBags(supplies))
                 return;
             Skip(tool == null ? $"Could not find {ToolName(recipe.Tool)}."
-                : starter == null ? scroll ? "Blank scrolls not found." : "Starting reagent not found."
+                : missingIngredient != null ? $"Missing {missingIngredient}."
+                : starter == null ? scroll ? "Blank scrolls not found." : $"Starting reagent not found ({recipe.Materials})."
                 : "Empty bottles not found.");
             return;
         }
@@ -204,6 +209,42 @@ internal sealed class MageCraft(World world)
             GameActions.UseSkill(23);
         else
             GameActions.DoubleClick(world, _tool, ignoreQueue: true);
+    }
+
+    private string? MissingLiveIngredient(MageCraftRecipe recipe, Item[] supplies)
+    {
+        foreach (string material in recipe.Materials.Split(',', StringSplitOptions.TrimEntries))
+        {
+            // The nominal counts vary with mage specialization. Check that every ingredient
+            // is present and let the shard enforce the character's actual reagent cost.
+            string name = material[(material.IndexOf(' ') + 1)..];
+            ushort graphic = name switch
+            {
+                "Ginseng" => 0x0F85,
+                "Nightshade" => 0x0F88,
+                _ => 0
+            };
+            if (!supplies.Any(item => graphic != 0 ? MatchesItemType(item, graphic, 0) : HasLiveIngredientName(item, name)))
+                return name;
+        }
+        return null;
+    }
+
+    private bool HasLiveIngredientName(Item item, string name)
+    {
+        if (HasName(item, name))
+            return true;
+        string singular = name switch
+        {
+            "Pumices" => "Pumice",
+            "Bat Wings" => "Bat Wing",
+            "Demon Bones" => "Demon Bone",
+            "Troll Hides" => "Troll Hide",
+            "Bones" => "Bone",
+            "Vials of Blood" => "Vial of Blood",
+            _ => ""
+        };
+        return singular.Length > 0 && HasName(item, singular);
     }
 
     private bool LookInUnopenedBags(Item[] supplies)
@@ -238,10 +279,17 @@ internal sealed class MageCraft(World world)
     }
 
     // Live also flags books as containers. Only open actual supply bags while searching there.
-    private bool IsLiveSupplyBag(Item item) =>
-        item.OriginalGraphic is 0x0E75 or 0x0E76 or 0x0E79 or 0x09B0 ||
-        (item.ItemData.IsContainer && (HasName(item, "Backpack") || HasName(item, "Bag") ||
-            HasName(item, "Pouch") || HasName(item, "Reagent Bag")));
+    private bool IsLiveSupplyBag(Item item) => !IsBook(item) &&
+        (item.OriginalGraphic is 0x0E75 or 0x0E76 or 0x0E79 or 0x09B0 ||
+         (item.ItemData.IsContainer && (HasName(item, "Backpack") || HasName(item, "Bag") ||
+             HasName(item, "Pouch") || HasName(item, "Reagent Bag"))));
+
+    private static bool IsBook(Item item) =>
+        item.OriginalGraphic is 0x0EFA or 0x0EFB or 0x0FBD or 0x0FBE or 0x0FEF or 0x0FF0 or 0x0FF1 or 0x0FF2 ||
+        IsBookName(item.Name) || IsBookName(item.OPLName) || IsBookName(item.ItemData.Name);
+
+    private static bool IsBookName(string? name) =>
+        name?.Contains("book", StringComparison.OrdinalIgnoreCase) == true;
 
     private bool MatchesMenuChoice(string label) => _liveOmega
         ? MageCraftMenu.MatchesLiveChoice(_recipe!, label)
@@ -275,27 +323,44 @@ internal sealed class MageCraft(World world)
 
     internal bool TryMenu(uint serial, ushort id, string title, int count, StackDataReader entries)
     {
-        if (!CanReply || (serial != _tool && serial != _starter && serial != _player &&
-            !MageCraftMenu.IsCraftPrompt(title)))
+        if (!CanReply)
+            return false;
+        bool expectedMenu = serial == _tool || serial == _starter || serial == _player || MageCraftMenu.IsCraftPrompt(title);
+        bool liveMortar = _liveOmega && _recipe!.Tool == MageCraftTool.Mortar;
+        if (!expectedMenu && !liveMortar)
             return false;
 
-        int selected = 0;
+        int selected = 0, typeMatches = 0;
         ushort selectedGraphic = 0, selectedHue = 0;
+        (int Index, ushort Graphic, ushort Hue) typeMatch = default;
         bool gray = false;
         for (int index = 1; index <= count; index++)
         {
             ushort graphic = entries.ReadUInt16BE(), hue = entries.ReadUInt16BE();
+            string label = entries.ReadASCII(entries.ReadUInt8());
             if (index == 1)
                 gray = graphic == 0;
-            if (!MatchesMenuChoice(entries.ReadASCII(entries.ReadUInt8())))
+
+            bool matchingType = liveMortar && MageCraftMenu.IsRecordedPoisonType(_recipe!, graphic, hue);
+            if (matchingType)
+            {
+                typeMatches++;
+                if (MageCraftRecipe.Normalize(label).Length == 0)
+                    typeMatch = (index, graphic, hue);
+            }
+
+            if (!(expectedMenu || matchingType) || !MatchesMenuChoice(label))
                 continue;
             if (selected != 0)
                 return false;
             (selected, selectedGraphic, selectedHue) = (index, graphic, hue);
         }
+        if (selected == 0 && typeMatches == 1 && !gray)
+            (selected, selectedGraphic, selectedHue) = typeMatch;
         if (selected == 0)
         {
-            Status = $"Menu did not offer an unambiguous {_recipe!.Name} choice.";
+            if (expectedMenu)
+                Status = $"Menu did not offer an unambiguous {_recipe!.Name} choice.";
             return false;
         }
 
@@ -366,8 +431,28 @@ internal sealed class MageCraft(World world)
         return produced;
     }
 
-    private bool InPack(Item item) => !item.IsDestroyed && world.Player?.Backpack is { } pack &&
-        item.BackpackOrRootContainer == pack.Serial;
+    private static bool MatchesItemType(Item item, ushort graphic, ushort hue) =>
+        item.OriginalGraphic == graphic && ((item.ReceivedHue ?? item.OriginalHue ?? item.Hue) & 0x3FFF) == hue;
+
+    private bool InPack(Item item)
+    {
+        if (item.IsDestroyed || world.Player?.Backpack is not { } pack)
+            return false;
+        if (!_liveOmega)
+            return item.BackpackOrRootContainer == pack.Serial;
+
+        // Follow the loaded parent chain to the player's backpack, regardless of how deep the bag is.
+        uint container = item.Container;
+        for (int depth = 0; depth < 32 && SerialHelper.IsItem(container); depth++)
+        {
+            if (container == pack.Serial)
+                return true;
+            if (world.Items.Get(container) is not { IsDestroyed: false } parent)
+                break;
+            container = parent.Container;
+        }
+        return false;
+    }
 
     private bool HasName(Item item, string name)
     {

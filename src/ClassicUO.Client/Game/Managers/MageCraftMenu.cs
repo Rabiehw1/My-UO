@@ -11,6 +11,21 @@ namespace ClassicUO.Game.Managers;
 
 internal static class MageCraftMenu
 {
+    internal static bool IsOmegaLive(string? connected, string? profile, string? login, string? hostname)
+    {
+        foreach (string? name in new[] { connected, profile, login })
+        {
+            if (name?.Contains("Beta", StringComparison.OrdinalIgnoreCase) == true)
+                return false;
+            if (name?.Contains("Omega", StringComparison.OrdinalIgnoreCase) == true)
+                return true;
+        }
+        return string.Equals(hostname, "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsRecordedPoisonType(MageCraftRecipe recipe, ushort graphic, ushort hue) =>
+        recipe.Name == "Lesser Poison" && graphic == 0x0F0A && hue == 0;
+
     internal static bool IsCraftPrompt(string? text) =>
         text != null && (text.Contains("alchemy", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("what would you like to make", StringComparison.OrdinalIgnoreCase) ||

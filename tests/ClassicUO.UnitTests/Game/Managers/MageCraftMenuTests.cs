@@ -21,4 +21,27 @@ public sealed class MageCraftMenuTests
         var recipe = MageCraftRecipes.All.Single(entry => entry.Name == recipeName);
         Assert.Equal(matches, MageCraftMenu.MatchesChoice(recipe, label));
     }
+
+    [Theory]
+    [InlineData("Zuluhotel Omega Beta", "Zuluhotel Omega", false)]
+    [InlineData("ZuluHotel Omega", "ZHOmega Beta", true)]
+    [InlineData("_", "ZHOmega Beta", false)]
+    [InlineData("_", null, true)]
+    public void IdentifiesLiveWithoutTreatingTheSharedHostAsBeta(string connected, string? profile, bool live)
+    {
+        Assert.Equal(live, MageCraftMenu.IsOmegaLive(connected, profile, null, "zuluhotelomega.dynu.net"));
+    }
+
+    [Fact]
+    public void LiveLightPoisonDoesNotMatchTheNormalTier()
+    {
+        var lesser = MageCraftRecipes.All.Single(recipe => recipe.Name == "Lesser Poison");
+        var normal = MageCraftRecipes.All.Single(recipe => recipe.Name == "Poison");
+
+        Assert.True(MageCraftMenu.MatchesLiveChoice(lesser, "Light poison potion"));
+        Assert.False(MageCraftMenu.MatchesLiveChoice(normal, "Light poison potion"));
+        Assert.True(MageCraftMenu.IsRecordedPoisonType(lesser, 0x0F0A, 0));
+        Assert.False(MageCraftMenu.IsRecordedPoisonType(lesser, 0x0F0A, 1));
+        Assert.False(MageCraftMenu.IsRecordedPoisonType(normal, 0x0F0A, 0));
+    }
 }
