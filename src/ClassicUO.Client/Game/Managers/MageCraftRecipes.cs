@@ -1,5 +1,7 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Text.RegularExpressions;
@@ -19,7 +21,7 @@ internal sealed record MageCraftRecipe(string Name, MageCraftTool Tool, int Skil
     {
         string plain = Regex.Replace(WebUtility.HtmlDecode(text ?? ""), "<[^>]*>", " ").ToLowerInvariant();
         plain = Regex.Replace(plain, @"^\s*\d+\s+", "");
-        plain = Regex.Replace(plain, @"(?:^\s*\[\s*level\s+\d+\s*\]\s*|\s*\[\s*by\b[^\]]*\]\s*$)", "");
+        plain = Regex.Replace(plain, @"(?:^\s*(?:(?:a|an|the)\s+)?\[\s*level\s+\d+\s*\]\s*|\s*\[\s*by\b[^\]]*\]\s*$)", "");
         plain = plain.Replace("night sight", "nightsight").Replace("elixer", "elixir")
             .Replace("dragons blood", "dragon blood").Replace("dragon's blood", "dragon blood")
             .Replace("wyrm's heart", "wyrm heart").Replace("batwing", "bat wing");
@@ -78,6 +80,25 @@ internal static class MageCraftRecipes
         Pagan("Dispel", 107, "Pumice", "4 Pumice, 1 Pig Iron, 2 Obsidian"),
         Pagan("Rebirth", 140, "Elixir", "1 Elixir, 2 Tamla Heal potions, 50 Bones, 50 Vials of Blood")
     ];
+
+    private static readonly Dictionary<MageCraftRecipe, (MageCraftRecipe Recipe, int Quantity)[]> Dependencies =
+        All.Where(recipe => recipe.Tool == MageCraftTool.HeatingStand).ToDictionary(
+            recipe => recipe,
+            recipe => recipe.Materials.Split(',', StringSplitOptions.TrimEntries)
+                .Select(material =>
+                {
+                    int separator = material.IndexOf(' ');
+                    int quantity = int.Parse(material.AsSpan(0, separator), CultureInfo.InvariantCulture);
+                    string name = material[(separator + 1)..];
+                    var ingredient = All.FirstOrDefault(candidate => candidate.Tool != MageCraftTool.Spellbook && candidate.Matches(name));
+                    return (Recipe: ingredient, Quantity: quantity);
+                })
+                .Where(ingredient => ingredient.Recipe != null)
+                .Select(ingredient => (ingredient.Recipe!, ingredient.Quantity))
+                .ToArray());
+
+    internal static (MageCraftRecipe Recipe, int Quantity)[] PotionIngredients(MageCraftRecipe recipe) =>
+        Dependencies.GetValueOrDefault(recipe) ?? [];
 
     private static MageCraftRecipe Mortar(string name, int skill, ushort reagent, string materials, params string[] aliases) =>
         new(name, MageCraftTool.Mortar, skill, materials, reagent, "", aliases);

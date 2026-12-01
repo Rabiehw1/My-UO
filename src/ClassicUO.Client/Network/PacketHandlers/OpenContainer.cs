@@ -148,7 +148,13 @@ internal static class OpenContainer
 
             if (item != null)
             {
-                if (!NearbyLootGump.IsCorpseRequested(serial) && !world.ContainerManager.WindowRestore.IsOpeningHiddenParent(serial))
+                bool hideSupplyBag = world.MageCraft.HideSupplyBagWindow(serial)
+                    && !world.ContainerManager.WindowRestore.HasPendingWindow(serial)
+                    && UIManager.GetGump<ContainerGump>(serial) == null
+                    && UIManager.GetGump<GridContainer>(serial) == null;
+
+                if (!hideSupplyBag && !NearbyLootGump.IsCorpseRequested(serial)
+                    && !world.ContainerManager.WindowRestore.IsOpeningHiddenParent(serial))
                 {
                     CorpseContainerStyle corpseStyle = ProfileManager.CurrentProfile.CorpseContainerStyle;
 
@@ -211,7 +217,8 @@ internal static class OpenContainer
                 world.ContainerManager.WindowRestore.Opened(serial);
                 EventSink.InvokeOnOpenContainer(item, serial);
 
-                UIManager.RemovePosition(serial);
+                if (!hideSupplyBag)
+                    UIManager.RemovePosition(serial);
             }
             else
                 Log.Error("[OpenContainer]: item not found");
@@ -339,7 +346,13 @@ internal static class OpenContainer
 
             if (item != null)
             {
-                if (!NearbyLootGump.IsCorpseRequested(serial) && !world.ContainerManager.WindowRestore.IsOpeningHiddenParent(serial))
+                bool hideSupplyBag = world.MageCraft.HideSupplyBagWindow(serial)
+                    && !world.ContainerManager.WindowRestore.HasPendingWindow(serial)
+                    && UIManager.GetGump<ContainerGump>(serial) == null
+                    && UIManager.GetGump<GridContainer>(serial) == null;
+
+                if (!hideSupplyBag && !NearbyLootGump.IsCorpseRequested(serial)
+                    && !world.ContainerManager.WindowRestore.IsOpeningHiddenParent(serial))
                 {
                     CorpseContainerStyle corpseStyle = ProfileManager.CurrentProfile.CorpseContainerStyle;
 
@@ -425,7 +438,8 @@ internal static class OpenContainer
                 world.ContainerManager.WindowRestore.Opened(serial);
                 EventSink.InvokeOnOpenContainer(item, serial);
 
-                UIManager.RemovePosition(serial);
+                if (!hideSupplyBag)
+                    UIManager.RemovePosition(serial);
             }
             else
                 Log.Error("[OpenContainer]: item not found");

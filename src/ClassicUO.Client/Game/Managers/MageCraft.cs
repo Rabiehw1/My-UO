@@ -19,10 +19,12 @@ internal sealed class MageCraft(World world)
     private enum Step { Idle, Ready, Starter, Book, Circle, Result }
 
     private readonly Queue<(MageCraftRecipe Recipe, int Quantity)> _orders = new();
+    private readonly Stack<(MageCraftRecipe Recipe, int Quantity)> _suspendedOrders = new();
     private readonly Dictionary<uint, int> _inventory = new();
     private readonly HashSet<uint> _queried = new();
     private readonly HashSet<uint> _scannedContainers = new();
     private uint _openingContainer;
+    private bool _hideSupplyBagWindow;
     private long _openDeadline;
     private Gump? _pendingMenu;
     private int _pendingButton;
@@ -143,7 +145,8 @@ internal sealed class MageCraft(World world)
             {
                 int credited = Math.Min(produced, _remaining);
                 _remaining -= credited;
-                _made += credited;
+                if (_suspendedOrders.Count == 0)
+                    _made += credited;
                 _failures = 0;
                 NextAttempt();
                 return;
@@ -163,7 +166,7 @@ internal sealed class MageCraft(World world)
     {
         if (_remaining == 0)
         {
-            if (!_orders.TryDequeue(out var order))
+            if (!_suspendedOrders.TryPop(out var order) && !_orders.TryDequeue(out order))
             {
                 Finish($"Crafted {_made} of {_requested}." + (_lastIssue == null ? "" : $" {_lastIssue}"));
                 return;
@@ -203,11 +206,13 @@ internal sealed class MageCraft(World world)
                 _ => HasName(item, "Heating Stand")
             }));
         string starterName = IsLiveRefreshElixir ? "Amethyst" : recipe.Starter;
+        var dependencies = MageCraftRecipes.PotionIngredients(recipe);
+        var starterRecipe = dependencies.FirstOrDefault(ingredient => ingredient.Recipe.Matches(starterName)).Recipe;
         var starter = supplies.Where(item => recipe.StarterGraphic != 0
                 ? scroll || (_liveOmega && recipe.Tool == MageCraftTool.Mortar)
                     ? MatchesItemType(item, recipe.StarterGraphic, 0)
                     : item.OriginalGraphic == recipe.StarterGraphic
-                : HasName(item, starterName))
+                : starterRecipe != null ? HasPotionIngredient(item, starterRecipe) : HasName(item, starterName))
             .OrderByDescending(item => item.Amount).FirstOrDefault();
         if (scroll && (tool == null || !ShardSpellCaster.Instance.IsMageryBook(tool) || !ToolInReach(tool, recipe.Tool)))
         {
@@ -217,7 +222,34 @@ internal sealed class MageCraft(World world)
         bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => _liveOmega
             ? MatchesItemType(item, 0x0F0E, 0) : item.OriginalGraphic == 0x0F0E);
         string? missingIngredient = _liveOmega && recipe.Tool == MageCraftTool.HeatingStand
-            ? MissingLiveIngredient(recipe, supplies) : null;
+            ? MissingLiveIngredient(recipe, supplies, dependencies) : null;
+        foreach (var ingredient in dependencies)
+        {
+            int available = supplies.Where(item => HasPotionIngredient(item, ingredient.Recipe))
+                .Sum(item => Math.Max(1, (int)item.Amount));
+            int needed = ingredient.Quantity - available;
+            if (needed <= 0)
+                continue;
+
+            if (LookInUnopenedBags(supplies, scroll))
+                return;
+            if (tool == null || missingIngredient != null || (starter == null && starterRecipe == null))
+                break;
+            if (_suspendedOrders.Any(order => order.Recipe == ingredient.Recipe) || ingredient.Recipe == recipe)
+            {
+                Skip($"Circular potion recipe involving {ingredient.Recipe.Name}.");
+                return;
+            }
+
+            _suspendedOrders.Push((recipe, _remaining));
+            _recipe = ingredient.Recipe;
+            _remaining = needed;
+            _failures = 0;
+            Status = $"Making {needed} {ingredient.Recipe.Name} for {recipe.Name}.";
+            NextAttempt();
+            return;
+        }
+
         if (tool == null || starter == null || !hasBottle || missingIngredient != null)
         {
             if (LookInUnopenedBags(supplies, scroll))
@@ -250,13 +282,19 @@ internal sealed class MageCraft(World world)
             GameActions.DoubleClick(world, _tool, ignoreQueue: true);
     }
 
-    private string? MissingLiveIngredient(MageCraftRecipe recipe, Item[] supplies)
+    private bool HasPotionIngredient(Item item, MageCraftRecipe recipe) =>
+        HasName(item, recipe.Name) || HasRecipeName(item, recipe);
+
+    private string? MissingLiveIngredient(MageCraftRecipe recipe, Item[] supplies,
+        (MageCraftRecipe Recipe, int Quantity)[] dependencies)
     {
         foreach (string material in recipe.Materials.Split(',', StringSplitOptions.TrimEntries))
         {
             // The nominal counts vary with mage specialization. Check that every ingredient
             // is present and let the shard enforce the character's actual reagent cost.
             string name = material[(material.IndexOf(' ') + 1)..];
+            if (dependencies.Any(ingredient => ingredient.Recipe.Matches(name)))
+                continue;
             ushort graphic = name switch
             {
                 "Ginseng" => 0x0F85,
@@ -286,6 +324,15 @@ internal sealed class MageCraft(World world)
         return singular.Length > 0 && HasName(item, singular);
     }
 
+    internal bool HideSupplyBagWindow(uint serial)
+    {
+        if (!Running || !_hideSupplyBagWindow || _openingContainer != serial || Time.Ticks >= _openDeadline)
+            return false;
+
+        _hideSupplyBagWindow = false;
+        return true;
+    }
+
     private bool LookInUnopenedBags(Item[] supplies, bool scroll)
     {
         if (_openingContainer != 0)
@@ -310,6 +357,7 @@ internal sealed class MageCraft(World world)
             return false;
 
         _openingContainer = bag.Serial;
+        _hideSupplyBagWindow = true;
         _openDeadline = Time.Ticks + 2500;
         _nextAttempt = Time.Ticks + 250;
         Status = "Checking your backpack and nested bags.";
@@ -391,20 +439,28 @@ internal sealed class MageCraft(World world)
             return false;
         bool expectedMenu = serial == _tool || serial == _starter || serial == _player ||
             (_recipe!.Tool != MageCraftTool.Spellbook && MageCraftMenu.IsCraftPrompt(title));
-        bool liveMortar = _liveOmega && _recipe!.Tool == MageCraftTool.Mortar;
-        if (!expectedMenu && !liveMortar)
+        bool inscription = _recipe!.Tool == MageCraftTool.Spellbook;
+        bool liveMortar = _liveOmega && _recipe.Tool == MageCraftTool.Mortar;
+        if (!expectedMenu && !liveMortar && !inscription)
             return false;
 
         int selected = 0, typeMatches = 0;
         ushort selectedGraphic = 0, selectedHue = 0;
         (int Index, ushort Graphic, ushort Hue) typeMatch = default;
-        bool gray = false;
+        bool gray = false, ambiguous = false;
         for (int index = 1; index <= count; index++)
         {
             ushort graphic = entries.ReadUInt16BE(), hue = entries.ReadUInt16BE();
             string label = entries.ReadASCII(entries.ReadUInt8());
             if (index == 1)
                 gray = graphic == 0;
+
+            if (inscription && !gray && MageCraftMenu.IsRecordedRecallChoice(circle, index, graphic, hue))
+            {
+                (selected, selectedGraphic, selectedHue) = (index, graphic, hue);
+                ambiguous = false;
+                break;
+            }
 
             bool matchingType = liveMortar && MageCraftMenu.IsRecordedPoisonType(_recipe!, graphic, hue);
             if (matchingType)
@@ -416,16 +472,18 @@ internal sealed class MageCraft(World world)
 
             if (!(expectedMenu || matchingType) || !(circle ? MatchesRecallCircle(label) : MatchesMenuChoice(label)))
                 continue;
-            if (selected != 0)
-                return false;
+            ambiguous |= selected != 0;
             (selected, selectedGraphic, selectedHue) = (index, graphic, hue);
         }
+        if (ambiguous)
+            return false;
         if (selected == 0 && typeMatches == 1 && !gray)
             (selected, selectedGraphic, selectedHue) = typeMatch;
         if (selected == 0)
         {
             if (expectedMenu)
-                Status = $"Menu did not offer an unambiguous {_recipe!.Name} choice.";
+                Status = circle ? "Menu did not offer an unambiguous Fourth Circle choice."
+                    : $"Menu did not offer an unambiguous {_recipe!.Name} choice.";
             return false;
         }
 
@@ -501,7 +559,8 @@ internal sealed class MageCraft(World world)
             bool matchesType = _outputGraphic != 0 && (IsLiveRefreshElixir
                 ? MatchesItemType(item, _outputGraphic, _outputHue)
                 : item.Graphic == _outputGraphic && item.Hue == _outputHue);
-            if (matchesType || HasRecipeName(item, _recipe!))
+            if (_suspendedOrders.Count > 0 ? HasPotionIngredient(item, _recipe!)
+                    : matchesType || HasRecipeName(item, _recipe!))
                 produced += added;
             else if (_recipe!.Tool != MageCraftTool.Spellbook && !item.ItemData.IsContainer)
             {
@@ -580,7 +639,9 @@ internal sealed class MageCraft(World world)
 
     private void Skip(string reason)
     {
-        _lastIssue = $"{_recipe!.Name}: {reason}";
+        _lastIssue = _suspendedOrders.Count == 0 ? $"{_recipe!.Name}: {reason}"
+            : $"{_suspendedOrders.Last().Recipe.Name}: Could not make {_recipe!.Name}. {reason}";
+        _suspendedOrders.Clear();
         GameActions.Print(world, _lastIssue, Constants.HUE_WARN);
         _remaining = 0;
         NextAttempt();
@@ -599,6 +660,7 @@ internal sealed class MageCraft(World world)
         _step = Step.Idle;
         _recipe = null;
         _orders.Clear();
+        _suspendedOrders.Clear();
         _pendingMenu = null;
         _inventory.Clear();
         _queried.Clear();

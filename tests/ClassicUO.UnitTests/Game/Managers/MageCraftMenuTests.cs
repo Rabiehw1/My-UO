@@ -32,6 +32,18 @@ public sealed class MageCraftMenuTests
         Assert.Equal(live, MageCraftMenu.IsOmegaLive(connected, profile, null, "zuluhotelomega.dynu.net"));
     }
 
+    [Theory]
+    [InlineData(true, 4, 0x20C3, 0, true)]
+    [InlineData(false, 8, 0x209F, 0, true)]
+    [InlineData(false, 4, 0x20C3, 0, false)]
+    [InlineData(true, 4, 0x209F, 0, false)]
+    [InlineData(true, 3, 0x20C3, 0, false)]
+    [InlineData(false, 8, 0x209F, 1, false)]
+    public void RecognizesRecordedRecallMenuRows(bool circle, int index, ushort graphic, ushort hue, bool matches)
+    {
+        Assert.Equal(matches, MageCraftMenu.IsRecordedRecallChoice(circle, index, graphic, hue));
+    }
+
     [Fact]
     public void LiveLightPoisonDoesNotMatchTheNormalTier()
     {
@@ -43,6 +55,30 @@ public sealed class MageCraftMenuTests
         Assert.True(MageCraftMenu.IsRecordedPoisonType(lesser, 0x0F0A, 0));
         Assert.False(MageCraftMenu.IsRecordedPoisonType(lesser, 0x0F0A, 1));
         Assert.False(MageCraftMenu.IsRecordedPoisonType(normal, 0x0F0A, 0));
+    }
+
+    [Theory]
+    [InlineData("Invisibility", "Night Sight:1")]
+    [InlineData("Homeric Might", "Greater Strength:1")]
+    [InlineData("Greater Homeric Might", "Greater Strength:1")]
+    [InlineData("Tamla Heal", "Greater Heal:1")]
+    [InlineData("Rebirth", "Elixir:1,Tamla Heal:2")]
+    [InlineData("Greater Heal", "")]
+    [InlineData("Elixir", "")]
+    public void FindsCraftablePotionIngredientsAndTheirQuantities(string recipeName, string expected)
+    {
+        var recipe = MageCraftRecipes.All.Single(candidate => candidate.Name == recipeName);
+
+        Assert.Equal(expected, string.Join(",", MageCraftRecipes.PotionIngredients(recipe)
+            .Select(ingredient => $"{ingredient.Recipe.Name}:{ingredient.Quantity}")));
+    }
+
+    [Theory]
+    [InlineData("a [Level 2] Greater Strength Potion", true)]
+    [InlineData("a [Level 2] Strength Potion", false)]
+    public void MatchesGreaterStrengthIngredientWithArticleAndLevel(string label, bool matches)
+    {
+        Assert.Equal(matches, MageCraftRecipe.Normalize(label) == MageCraftRecipe.Normalize("Greater Strength potion"));
     }
 
     [Theory]

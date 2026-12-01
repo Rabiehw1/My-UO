@@ -23,6 +23,10 @@ internal static class MageCraftMenu
         return string.Equals(hostname, "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase);
     }
 
+    // These entries are the classic menu rows captured by the working Inscription recording.
+    internal static bool IsRecordedRecallChoice(bool circle, int index, ushort graphic, ushort hue) =>
+        hue == 0 && (circle ? index == 4 && graphic == 0x20C3 : index == 8 && graphic == 0x209F);
+
     internal static bool IsRecordedPoisonType(MageCraftRecipe recipe, ushort graphic, ushort hue) =>
         recipe.Name == "Lesser Poison" && graphic == 0x0F0A && hue == 0;
 

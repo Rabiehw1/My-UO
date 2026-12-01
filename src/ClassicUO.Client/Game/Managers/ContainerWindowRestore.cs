@@ -169,6 +169,9 @@ internal sealed class ContainerWindowRestore(World world)
         ObjectActionQueue.Instance.Enqueue(_queued, ActionPriority.UseItem);
     }
 
+    internal bool HasPendingWindow(uint serial) =>
+        _pending.TryGetValue(serial, out Entry entry) && entry.Position.HasValue;
+
     internal bool IsOpeningHiddenParent(uint serial) =>
         _requested == serial && _pending.TryGetValue(serial, out Entry entry) && entry.Position == null;
 

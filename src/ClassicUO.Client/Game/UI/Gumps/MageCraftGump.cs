@@ -153,20 +153,66 @@ internal sealed class MageCraftGump : Gump
                 "Grand Mage Refresh Elixir" => (0x0EFC, 0x0486),
                 "Dispel" => (0x0F04, 0x0502),
                 "Totem" => (0x2009, 0x02EA),
+                "Rebirth" => (0x0E28, 0x0995),
+                "Taint's Minor Transmutation" or "Taint's Major Transmutation" => (0x0E2B, 0x0000),
+                "Invisibility" => (0x0E29, 0x0000),
                 "Phandel's Fine Intellect" or "Phandel's Fabulous Intellect" or "Phandel's Fantastic Intellect" => (0x0E2A, 0x0000),
                 _ => (0x0EFC, 0)
             }
         };
 
-        var icon = new StaticPic(art.Graphic, art.Hue) { AcceptMouseInput = false };
-        if (icon.IsDisposed)
-            return;
+        ushort fallbackGraphic = recipe.Name == "Totem" ? (ushort)0x1AE1 : (ushort)0;
+        contents.Add(new RecipeIcon(y, art.Graphic, art.Hue, fallbackGraphic));
+    }
 
-        double scale = 32.0 / Math.Max(icon.Width, icon.Height);
-        icon.ApplyScale(scale);
-        icon.X = 6 + (35 - icon.Width) / 2;
-        icon.Y = y + (RowHeight - icon.Height) / 2;
-        contents.Add(icon);
+    private sealed class RecipeIcon : Control
+    {
+        private readonly SpriteInfo _art;
+        private readonly Rectangle _source;
+        private readonly Rectangle _destination;
+        private readonly bool _partialHue;
+        private readonly ushort _hue;
+
+        public RecipeIcon(int rowY, ushort graphic, ushort hue, ushort fallbackGraphic)
+        {
+            (X, Y, Width, Height) = (6, rowY, 35, RowHeight);
+            AcceptMouseInput = WantUpdateSize = false;
+
+            var arts = Client.Game.UO.Arts;
+            _hue = hue;
+            _art = arts.GetArt(graphic);
+            Rectangle bounds = arts.GetRealArtBounds(graphic);
+            if (fallbackGraphic != 0 && (_art.Texture == null || bounds.Width <= 0 || bounds.Height <= 0))
+            {
+                graphic = fallbackGraphic;
+                _art = arts.GetArt(graphic);
+                bounds = arts.GetRealArtBounds(graphic);
+            }
+
+            if (_art.Texture == null || bounds.Width <= 0 || bounds.Height <= 0)
+                return;
+
+            // The art cache reports the distance between the first and last visible pixels.
+            int visibleWidth = bounds.Width + 1;
+            int visibleHeight = bounds.Height + 1;
+            _source = new Rectangle(_art.UV.X + bounds.X, _art.UV.Y + bounds.Y, visibleWidth, visibleHeight);
+            double scale = Math.Min(1.0, 32.0 / Math.Max(visibleWidth, visibleHeight));
+            int width = Math.Max(1, (int)Math.Round(visibleWidth * scale));
+            int height = Math.Max(1, (int)Math.Round(visibleHeight * scale));
+            _destination = new Rectangle((Width - width) / 2, (Height - height) / 2, width, height);
+            _partialHue = Client.Game.UO.FileManager.TileData.GetStaticTile(graphic).IsPartialHue;
+        }
+
+        public override bool Draw(UltimaBatcher2D batcher, int x, int y)
+        {
+            if (_art.Texture == null || _source.IsEmpty)
+                return false;
+
+            Rectangle destination = _destination;
+            destination.Offset(x, y);
+            batcher.Draw(_art.Texture, destination, _source, ShaderHueTranslator.GetHueVector(_hue, _partialHue, Alpha));
+            return true;
+        }
     }
 
     private sealed class Trim : Control
@@ -233,9 +279,8 @@ internal sealed class MageCraftGump : Gump
             if (int.TryParse(quantity.Text, out int count) && count > 0)
                 orders.Add((recipe, count));
         if (World.MageCraft.Start(orders))
-            foreach (var (recipe, quantity) in _rows)
-                if (recipe.Tool != MageCraftTool.Spellbook)
-                    quantity.SetText(string.Empty);
+            foreach (var (_, quantity) in _rows)
+                quantity.SetText(string.Empty);
     }
 
     public override void Update()
