@@ -25,6 +25,7 @@ internal sealed class MageCraft(World world)
     private readonly HashSet<uint> _scannedContainers = new();
     private uint _openingContainer;
     private bool _hideSupplyBagWindow;
+    private bool _closeToOmegaCrate;
     private long _openDeadline;
     private Gump? _pendingMenu;
     private int _pendingButton;
@@ -51,7 +52,7 @@ internal sealed class MageCraft(World world)
          ((tool == MageCraftTool.HeatingStand || (_liveOmega && tool == MageCraftTool.Mortar)) &&
           item.OnGround && item.Distance <= 2));
 
-    internal bool Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders)
+    internal bool Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders, bool closeToOmegaCrate)
     {
         if (Running)
             return false;
@@ -75,6 +76,7 @@ internal sealed class MageCraft(World world)
         }
 
         _player = player.Serial;
+        _closeToOmegaCrate = closeToOmegaCrate;
         _liveOmega = MageCraftMenu.IsOmegaLive(world.ServerName, ProfileManager.CurrentProfile?.ServerName,
             Settings.GlobalSettings.LastServerName, Settings.GlobalSettings.IP);
         _made = _remaining = 0;
@@ -229,35 +231,39 @@ internal sealed class MageCraft(World world)
             Skip("The Magery spellbook set in Spell Books must be carried.");
             return;
         }
-        bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => _liveOmega
+        bool skipIngredientChecks = _closeToOmegaCrate && !scroll;
+        bool hasBottle = skipIngredientChecks || recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => _liveOmega
             ? MatchesItemType(item, 0x0F0E, 0) : item.OriginalGraphic == 0x0F0E);
-        string? missingIngredient = _liveOmega && recipe.Tool == MageCraftTool.HeatingStand
+        string? missingIngredient = !skipIngredientChecks && _liveOmega && recipe.Tool == MageCraftTool.HeatingStand
             ? MissingLiveIngredient(recipe, supplies, dependencies) : null;
-        foreach (var ingredient in dependencies)
+        if (!skipIngredientChecks)
         {
-            int available = supplies.Where(item => HasPotionIngredient(item, ingredient.Recipe))
-                .Sum(item => Math.Max(1, (int)item.Amount));
-            int needed = ingredient.Quantity - available;
-            if (needed <= 0)
-                continue;
-
-            if (LookInUnopenedBags(supplies, scroll))
-                return;
-            if (tool == null || missingIngredient != null || (starter == null && starterRecipe == null))
-                break;
-            if (_suspendedOrders.Any(order => order.Recipe == ingredient.Recipe) || ingredient.Recipe == recipe)
+            foreach (var ingredient in dependencies)
             {
-                Skip($"Circular potion recipe involving {ingredient.Recipe.Name}.");
+                int available = supplies.Where(item => HasPotionIngredient(item, ingredient.Recipe))
+                    .Sum(item => Math.Max(1, (int)item.Amount));
+                int needed = ingredient.Quantity - available;
+                if (needed <= 0)
+                    continue;
+
+                if (LookInUnopenedBags(supplies, scroll))
+                    return;
+                if (tool == null || missingIngredient != null || (starter == null && starterRecipe == null))
+                    break;
+                if (_suspendedOrders.Any(order => order.Recipe == ingredient.Recipe) || ingredient.Recipe == recipe)
+                {
+                    Skip($"Circular potion recipe involving {ingredient.Recipe.Name}.");
+                    return;
+                }
+
+                _suspendedOrders.Push((recipe, _remaining));
+                _recipe = ingredient.Recipe;
+                _remaining = needed;
+                _failures = 0;
+                Status = $"Making {needed} {ingredient.Recipe.Name} for {recipe.Name}.";
+                NextAttempt();
                 return;
             }
-
-            _suspendedOrders.Push((recipe, _remaining));
-            _recipe = ingredient.Recipe;
-            _remaining = needed;
-            _failures = 0;
-            Status = $"Making {needed} {ingredient.Recipe.Name} for {recipe.Name}.";
-            NextAttempt();
-            return;
         }
 
         if (tool == null || starter == null || !hasBottle || missingIngredient != null)

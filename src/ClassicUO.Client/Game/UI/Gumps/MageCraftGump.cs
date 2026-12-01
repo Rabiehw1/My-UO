@@ -14,7 +14,7 @@ namespace ClassicUO.Game.UI.Gumps;
 internal sealed class MageCraftGump : Gump
 {
     private const int PanelWidth = 510;
-    private const int PanelHeight = 489;
+    private const int PanelHeight = 513;
     private const int RowHeight = 38;
     private static readonly Color Bronze = new(125, 93, 55);
     private static readonly Color Gold = new(190, 145, 85);
@@ -22,6 +22,7 @@ internal sealed class MageCraftGump : Gump
     private static readonly Color Divider = new(78, 62, 44);
     private readonly List<(MageCraftRecipe Recipe, StbTextBox Quantity)> _rows = new();
     private readonly TextBox _status;
+    private readonly Checkbox _closeToOmegaCrate;
     private readonly CraftButton _start, _stop;
 
     internal static void Open(World world)
@@ -108,10 +109,13 @@ internal sealed class MageCraftGump : Gump
         }
 
         Add(Fill(17, 423, 476, 1, Divider));
-        Add(_start = new CraftButton(310, 435, 88, 34, "Craft", Start, primary: true));
-        Add(_stop = new CraftButton(404, 435, 88, 34, "Stop", craft.Cancel));
+        _closeToOmegaCrate = new Checkbox(0x00D2, 0x00D3, "Close to Omega Crate", 1, 0x0386) { X = 20, Y = 432 };
+        _closeToOmegaCrate.SetTooltip("Let the shard check potion ingredients. Keep the starting item available to target.");
+        Add(_closeToOmegaCrate);
+        Add(_start = new CraftButton(310, 459, 88, 34, "Craft", Start, primary: true));
+        Add(_stop = new CraftButton(404, 459, 88, 34, "Stop", craft.Cancel));
         _stop.IsEnabled = false;
-        _status = Caption("", 20, 432, 280, 15);
+        _status = Caption("", 20, 456, 280, 15);
         _status.MultiLine = true;
         Add(_status);
     }
@@ -278,7 +282,7 @@ internal sealed class MageCraftGump : Gump
         foreach (var (recipe, quantity) in _rows)
             if (int.TryParse(quantity.Text, out int count) && count > 0)
                 orders.Add((recipe, count));
-        if (World.MageCraft.Start(orders))
+        if (World.MageCraft.Start(orders, _closeToOmegaCrate.IsChecked))
             foreach (var (_, quantity) in _rows)
                 quantity.SetText(string.Empty);
     }
