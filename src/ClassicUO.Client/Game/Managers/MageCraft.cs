@@ -35,6 +35,8 @@ internal sealed class MageCraft(World world)
     private MageCraftRecipe? _recipe;
     private int _remaining, _made, _requested, _failures;
     private uint _tool, _starter, _player;
+    private MageCraftRecipe[] _starterRecipes = [];
+    private long _useStarterAt;
     private ushort _outputGraphic, _outputHue;
     private long _deadline, _nextAttempt, _nextResultCheck;
     private bool _repliedToMenu, _confirmedMenu, _unexpectedOutput, _liveOmega;
@@ -152,6 +154,14 @@ internal sealed class MageCraft(World world)
                 return;
             }
         }
+        if (CanReply && _useStarterAt != 0 && Time.Ticks >= _useStarterAt &&
+            !TrainerSkillUser.CursorBusy(world) && world.Items.Get(_starter) is { } starter && InPack(starter))
+        {
+            // Some Live shared ingredients open the choice menu when used after targeting.
+            _useStarterAt = 0;
+            GameActions.DoubleClick(world, _starter, ignoreQueue: true);
+        }
+
         if (Time.Ticks >= _deadline)
             FailAttempt(_step switch
             {
@@ -205,7 +215,7 @@ internal sealed class MageCraft(World world)
                     : item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
                 _ => HasName(item, "Heating Stand")
             }));
-        string starterName = IsLiveRefreshElixir ? "Amethyst" : recipe.Starter;
+        string starterName = MageCraftRecipes.StarterFor(recipe, _liveOmega);
         var dependencies = MageCraftRecipes.PotionIngredients(recipe);
         var starterRecipe = dependencies.FirstOrDefault(ingredient => ingredient.Recipe.Matches(starterName)).Recipe;
         var starter = supplies.Where(item => recipe.StarterGraphic != 0
@@ -264,6 +274,9 @@ internal sealed class MageCraft(World world)
         _openingContainer = 0;
         _tool = tool.Serial;
         _starter = starter.Serial;
+        _starterRecipes = recipe.Tool == MageCraftTool.HeatingStand
+            ? MageCraftRecipes.HeatingRecipesUsing(starterName) : [];
+        _useStarterAt = 0;
         // Live produces the elixir directly after the Amethyst target.
         (_outputGraphic, _outputHue) = IsLiveRefreshElixir
             ? ((ushort)0x0EFC, (ushort)0x0486)
@@ -427,7 +440,11 @@ internal sealed class MageCraft(World world)
             _deadline = Time.Ticks + 5000;
         }
         else
+        {
             AwaitResult();
+            if (_liveOmega && _starterRecipes.Length > 1)
+                _useStarterAt = Time.Ticks + 2500;
+        }
         world.TargetManager.Target(target);
         return true;
     }
@@ -441,9 +458,11 @@ internal sealed class MageCraft(World world)
             (_recipe!.Tool != MageCraftTool.Spellbook && MageCraftMenu.IsCraftPrompt(title));
         bool inscription = _recipe!.Tool == MageCraftTool.Spellbook;
         bool liveMortar = _liveOmega && _recipe.Tool == MageCraftTool.Mortar;
-        if (!expectedMenu && !liveMortar && !inscription)
+        bool sharedMenu = _starterRecipes.Length > 1;
+        if (!expectedMenu && !liveMortar && !inscription && !sharedMenu)
             return false;
 
+        var relatedChoices = !expectedMenu && sharedMenu ? new HashSet<MageCraftRecipe>() : null;
         int selected = 0, typeMatches = 0;
         ushort selectedGraphic = 0, selectedHue = 0;
         (int Index, ushort Graphic, ushort Hue) typeMatch = default;
@@ -470,12 +489,17 @@ internal sealed class MageCraft(World world)
                     typeMatch = (index, graphic, hue);
             }
 
-            if (!(expectedMenu || matchingType) || !(circle ? MatchesRecallCircle(label) : MatchesMenuChoice(label)))
+            if (relatedChoices != null)
+                foreach (MageCraftRecipe related in _starterRecipes)
+                    if (MageCraftMenu.MatchesChoice(related, label))
+                        relatedChoices.Add(related);
+
+            if (!(expectedMenu || matchingType || sharedMenu) || !(circle ? MatchesRecallCircle(label) : MatchesMenuChoice(label)))
                 continue;
             ambiguous |= selected != 0;
             (selected, selectedGraphic, selectedHue) = (index, graphic, hue);
         }
-        if (ambiguous)
+        if (ambiguous || (relatedChoices != null && relatedChoices.Count < 2))
             return false;
         if (selected == 0 && typeMatches == 1 && !gray)
             (selected, selectedGraphic, selectedHue) = typeMatch;
@@ -491,7 +515,7 @@ internal sealed class MageCraft(World world)
             AwaitSpellChoice();
         else
         {
-            if (_recipe!.Tool != MageCraftTool.Spellbook && !gray && selectedGraphic != 0)
+            if (_recipe!.Tool != MageCraftTool.Spellbook && !sharedMenu && !gray && selectedGraphic != 0)
                 (_outputGraphic, _outputHue) = (selectedGraphic, selectedHue);
             _repliedToMenu = true;
             AwaitResult();
@@ -513,7 +537,9 @@ internal sealed class MageCraft(World world)
 
         MageCraftRecipe recipe = _recipe!;
         bool owned = gump.LocalSerial == _tool || gump.LocalSerial == _starter || gump.LocalSerial == _player;
-        if (!owned && (recipe.Tool == MageCraftTool.Spellbook || !text.Any(MageCraftMenu.IsCraftPrompt)))
+        bool sharedMenu = !_repliedToMenu && _starterRecipes.Length > 1 &&
+            _starterRecipes.Count(related => text.Any(label => MageCraftMenu.MatchesChoice(related, label))) >= 2;
+        if (!owned && !sharedMenu && (recipe.Tool == MageCraftTool.Spellbook || !text.Any(MageCraftMenu.IsCraftPrompt)))
             return;
 
         if (_step == Step.Circle)

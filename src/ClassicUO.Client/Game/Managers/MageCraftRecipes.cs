@@ -24,7 +24,7 @@ internal sealed record MageCraftRecipe(string Name, MageCraftTool Tool, int Skil
         plain = Regex.Replace(plain, @"(?:^\s*(?:(?:a|an|the)\s+)?\[\s*level\s+\d+\s*\]\s*|\s*\[\s*by\b[^\]]*\]\s*$)", "");
         plain = plain.Replace("night sight", "nightsight").Replace("elixer", "elixir")
             .Replace("dragons blood", "dragon blood").Replace("dragon's blood", "dragon blood")
-            .Replace("wyrm's heart", "wyrm heart").Replace("batwing", "bat wing");
+            .Replace("tamala", "tamla").Replace("wyrm's heart", "wyrm heart").Replace("batwing", "bat wing");
         return string.Join(" ", Regex.Split(plain, "[^a-z0-9]+")
             .Where(word => word is not ("" or "a" or "an" or "the" or "potion" or "potions" or "scroll" or "scrolls" or "normal"))
             .Order(StringComparer.Ordinal));
@@ -99,6 +99,23 @@ internal static class MageCraftRecipes
 
     internal static (MageCraftRecipe Recipe, int Quantity)[] PotionIngredients(MageCraftRecipe recipe) =>
         Dependencies.GetValueOrDefault(recipe) ?? [];
+
+    private static readonly Dictionary<string, MageCraftRecipe[]> HeatingRecipesByIngredient =
+        All.Where(recipe => recipe.Tool == MageCraftTool.HeatingStand)
+            .SelectMany(recipe => recipe.Materials.Split(',', StringSplitOptions.TrimEntries)
+                .Select(material => (Name: MageCraftRecipe.Normalize(material[(material.IndexOf(' ') + 1)..]), Recipe: recipe)))
+            .GroupBy(ingredient => ingredient.Name)
+            .ToDictionary(group => group.Key, group => group.Select(ingredient => ingredient.Recipe).Distinct().ToArray());
+
+    internal static MageCraftRecipe[] HeatingRecipesUsing(string ingredient) =>
+        HeatingRecipesByIngredient.GetValueOrDefault(MageCraftRecipe.Normalize(ingredient)) ?? [];
+
+    internal static string StarterFor(MageCraftRecipe recipe, bool live) => live ? recipe.Name switch
+    {
+        GrandMageRefreshElixir => "Amethyst",
+        "Tamla Heal" => "Dragon Blood",
+        _ => recipe.Starter
+    } : recipe.Starter;
 
     private static MageCraftRecipe Mortar(string name, int skill, ushort reagent, string materials, params string[] aliases) =>
         new(name, MageCraftTool.Mortar, skill, materials, reagent, "", aliases);

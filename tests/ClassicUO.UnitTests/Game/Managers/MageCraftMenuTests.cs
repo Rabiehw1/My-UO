@@ -58,6 +58,30 @@ public sealed class MageCraftMenuTests
     }
 
     [Theory]
+    [InlineData("Dragon Blood", "Homeric Might,Greater Homeric Might,Tamla Heal")]
+    [InlineData("Fertile Dirt", "Phandel's Fine Intellect,Phandel's Fabulous Intellect,Phandel's Fantastic Intellect,Taint's Minor Transmutation,Taint's Major Transmutation")]
+    [InlineData("Serpent Scale", "Lesser Mego Invulnerability,Mego Invulnerability,Greater Mego Invulnerability")]
+    [InlineData("Pig Iron", "Dispel")]
+    public void IdentifiesHeatingRecipesSharingAnIngredient(string ingredient, string expected)
+    {
+        Assert.Equal(expected, string.Join(",", MageCraftRecipes.HeatingRecipesUsing(ingredient).Select(recipe => recipe.Name)));
+    }
+
+    [Fact]
+    public void SelectsTheRequestedDragonBloodPotionByName()
+    {
+        var tamla = MageCraftRecipes.All.Single(recipe => recipe.Name == "Tamla Heal");
+        var greater = MageCraftRecipes.All.Single(recipe => recipe.Name == "Greater Homeric Might");
+
+        Assert.Equal("Dragon Blood", MageCraftRecipes.StarterFor(tamla, live: true));
+        Assert.Equal("Wyrm Heart", MageCraftRecipes.StarterFor(tamla, live: false));
+        Assert.True(MageCraftMenu.MatchesChoice(tamla, "Tamala Heal Potion"));
+        Assert.True(MageCraftMenu.MatchesChoice(greater, "Greater Homeric Might"));
+        Assert.False(MageCraftMenu.MatchesChoice(greater, "Homeric Might"));
+        Assert.False(MageCraftMenu.MatchesChoice(greater, "Tamala Heal"));
+    }
+
+    [Theory]
     [InlineData("Invisibility", "Night Sight:1")]
     [InlineData("Homeric Might", "Greater Strength:1")]
     [InlineData("Greater Homeric Might", "Greater Strength:1")]
