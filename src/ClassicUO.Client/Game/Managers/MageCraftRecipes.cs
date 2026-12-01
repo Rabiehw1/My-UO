@@ -79,7 +79,7 @@ internal static class MageCraftRecipes
         Pagan("Totem", 130, "Bat Wing", "2 Bat Wings, 5 Demon Bones, 6 Troll Hides"),
         Pagan("Elixir", 125, "Diamond", "1 Diamond, 1 Wyrm Heart"),
         Pagan("Dispel", 107, "Pumice", "4 Pumice, 1 Pig Iron, 2 Obsidian"),
-        Pagan("Rebirth", 140, "Elixir", "1 Elixir, 2 Tamla Heal potions, 50 Bones, 50 Vials of Blood")
+        Pagan("Rebirth", 150, "Elixir", "1 Elixir, 2 Tamla Heal potions, 50 Bones, 50 Vials of Blood")
     ];
 
     private static readonly Dictionary<MageCraftRecipe, (MageCraftRecipe Recipe, int Quantity)[]> Dependencies =

@@ -97,7 +97,7 @@ internal sealed class MageCraftGump : Gump
             label.AcceptMouseInput = true;
             string materials = recipe.Tool == MageCraftTool.Mortar ? $"{recipe.Materials}, 1 empty bottle" : recipe.Materials;
             string starter = MageCraftRecipes.StarterFor(recipe, liveShard);
-            label.SetTooltip($"Start with: {starter}\n{materials}");
+            label.SetTooltip($"/c[#66F2FF]Start with: {starter}\n/c[#FFFFFF]{materials}");
             contents.Add(label);
             contents.Add(Caption(recipe.Skill.ToString(), 326, y + 9, 42, 17, center: true));
 
