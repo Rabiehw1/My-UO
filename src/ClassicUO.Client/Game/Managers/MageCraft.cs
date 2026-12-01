@@ -44,6 +44,9 @@ internal sealed class MageCraft(World world)
     private bool IsLiveRefreshElixir => _liveOmega && _recipe?.Name == MageCraftRecipes.GrandMageRefreshElixir;
     private string? _lastIssue;
 
+    internal bool IsLiveShard => MageCraftMenu.IsOmegaLive(world.ServerName, ProfileManager.CurrentProfile?.ServerName,
+        Settings.GlobalSettings.LastServerName, Settings.GlobalSettings.IP);
+
     internal bool Running => _step != Step.Idle;
     internal string Status { get; private set; } = "Enter the quantities to craft.";
 
@@ -77,8 +80,7 @@ internal sealed class MageCraft(World world)
 
         _player = player.Serial;
         _closeToOmegaCrate = closeToOmegaCrate;
-        _liveOmega = MageCraftMenu.IsOmegaLive(world.ServerName, ProfileManager.CurrentProfile?.ServerName,
-            Settings.GlobalSettings.LastServerName, Settings.GlobalSettings.IP);
+        _liveOmega = IsLiveShard;
         _made = _remaining = 0;
         _requested = _orders.Sum(order => order.Quantity);
         _lastIssue = null;
@@ -114,6 +116,13 @@ internal sealed class MageCraft(World world)
         if (_pendingMenu is { } gump)
         {
             _pendingMenu = null;
+            if (_pendingButton == 0)
+            {
+                Skip("The shard no longer offers this potion in the crafting menu.");
+                if (!gump.IsDisposed)
+                    gump.OnButtonClick(0);
+                return;
+            }
             if (!gump.IsDisposed)
             {
                 if (_step == Step.Circle)
@@ -236,34 +245,35 @@ internal sealed class MageCraft(World world)
             ? MatchesItemType(item, 0x0F0E, 0) : item.OriginalGraphic == 0x0F0E);
         string? missingIngredient = !skipIngredientChecks && _liveOmega && recipe.Tool == MageCraftTool.HeatingStand
             ? MissingLiveIngredient(recipe, supplies, dependencies) : null;
-        if (!skipIngredientChecks)
+        foreach (var ingredient in dependencies)
         {
-            foreach (var ingredient in dependencies)
+            // Rebirth still needs an Elixir in hand for the shard's target cursor.
+            if (skipIngredientChecks && (recipe.Name != "Rebirth" || starter != null || ingredient.Recipe != starterRecipe))
+                continue;
+
+            int available = supplies.Where(item => HasPotionIngredient(item, ingredient.Recipe))
+                .Sum(item => Math.Max(1, (int)item.Amount));
+            int needed = (skipIngredientChecks ? 1 : ingredient.Quantity) - available;
+            if (needed <= 0)
+                continue;
+
+            if (LookInUnopenedBags(supplies, scroll))
+                return;
+            if (tool == null || missingIngredient != null || (starter == null && starterRecipe == null))
+                break;
+            if (_suspendedOrders.Any(order => order.Recipe == ingredient.Recipe) || ingredient.Recipe == recipe)
             {
-                int available = supplies.Where(item => HasPotionIngredient(item, ingredient.Recipe))
-                    .Sum(item => Math.Max(1, (int)item.Amount));
-                int needed = ingredient.Quantity - available;
-                if (needed <= 0)
-                    continue;
-
-                if (LookInUnopenedBags(supplies, scroll))
-                    return;
-                if (tool == null || missingIngredient != null || (starter == null && starterRecipe == null))
-                    break;
-                if (_suspendedOrders.Any(order => order.Recipe == ingredient.Recipe) || ingredient.Recipe == recipe)
-                {
-                    Skip($"Circular potion recipe involving {ingredient.Recipe.Name}.");
-                    return;
-                }
-
-                _suspendedOrders.Push((recipe, _remaining));
-                _recipe = ingredient.Recipe;
-                _remaining = needed;
-                _failures = 0;
-                Status = $"Making {needed} {ingredient.Recipe.Name} for {recipe.Name}.";
-                NextAttempt();
+                Skip($"Circular potion recipe involving {ingredient.Recipe.Name}.");
                 return;
             }
+
+            _suspendedOrders.Push((recipe, _remaining));
+            _recipe = ingredient.Recipe;
+            _remaining = needed;
+            _failures = 0;
+            Status = $"Making {needed} {ingredient.Recipe.Name} for {recipe.Name}.";
+            NextAttempt();
+            return;
         }
 
         if (tool == null || starter == null || !hasBottle || missingIngredient != null)
@@ -272,7 +282,7 @@ internal sealed class MageCraft(World world)
                 return;
             Skip(tool == null ? $"Could not find {ToolName(recipe.Tool)}."
                 : missingIngredient != null ? $"Missing {missingIngredient}."
-                : starter == null ? scroll ? "Blank scrolls not found." : $"Starting reagent not found ({recipe.Materials})."
+                : starter == null ? scroll ? "Blank scrolls not found." : $"Keep {starterName} in your backpack to target."
                 : "Empty bottles not found.");
             return;
         }
@@ -468,7 +478,8 @@ internal sealed class MageCraft(World world)
         if (!expectedMenu && !liveMortar && !inscription && !sharedMenu)
             return false;
 
-        var relatedChoices = !expectedMenu && sharedMenu ? new HashSet<MageCraftRecipe>() : null;
+        var relatedChoices = sharedMenu ? new HashSet<MageCraftRecipe>() : null;
+        bool makeWhat = MageCraftMenu.IsMakeWhatPrompt(title);
         int selected = 0, typeMatches = 0;
         ushort selectedGraphic = 0, selectedHue = 0;
         (int Index, ushort Graphic, ushort Hue) typeMatch = default;
@@ -505,12 +516,24 @@ internal sealed class MageCraft(World world)
             ambiguous |= selected != 0;
             (selected, selectedGraphic, selectedHue) = (index, graphic, hue);
         }
-        if (ambiguous || (relatedChoices != null && relatedChoices.Count < 2))
+        bool confirmedSharedMenu = relatedChoices != null &&
+            MageCraftMenu.ConfirmsSharedMenu(expectedMenu, makeWhat, relatedChoices.Count);
+        if (ambiguous || (!expectedMenu && sharedMenu && !confirmedSharedMenu))
             return false;
         if (selected == 0 && typeMatches == 1 && !gray)
             (selected, selectedGraphic, selectedHue) = typeMatch;
         if (selected == 0)
         {
+            if (confirmedSharedMenu)
+            {
+                Skip("The shard no longer offers this potion in the crafting menu.");
+                if (gray)
+                    AsyncNetClient.Socket.Send_GrayMenuResponse(serial, id, 0);
+                else
+                    AsyncNetClient.Socket.Send_MenuResponse(serial, id, 0, 0, 0);
+                return true;
+            }
+
             if (expectedMenu)
                 Status = circle ? "Menu did not offer an unambiguous Fourth Circle choice."
                     : $"Menu did not offer an unambiguous {_recipe!.Name} choice.";
@@ -544,7 +567,8 @@ internal sealed class MageCraft(World world)
         MageCraftRecipe recipe = _recipe!;
         bool owned = gump.LocalSerial == _tool || gump.LocalSerial == _starter || gump.LocalSerial == _player;
         bool sharedMenu = !_repliedToMenu && _starterRecipes.Length > 1 &&
-            _starterRecipes.Count(related => text.Any(label => MageCraftMenu.MatchesChoice(related, label))) >= 2;
+            MageCraftMenu.ConfirmsSharedMenu(owned, text.Any(MageCraftMenu.IsMakeWhatPrompt),
+                _starterRecipes.Count(related => text.Any(label => MageCraftMenu.MatchesChoice(related, label))));
         if (!owned && !sharedMenu && (recipe.Tool == MageCraftTool.Spellbook || !text.Any(MageCraftMenu.IsCraftPrompt)))
             return;
 
@@ -572,7 +596,12 @@ internal sealed class MageCraft(World world)
             : MageCraftMenu.FindReply(gump, MatchesMenuChoice, activePageOnly: recipe.Tool == MageCraftTool.Spellbook);
         if (button is not int id)
         {
-            if (!_repliedToMenu)
+            if (sharedMenu && !text.Any(MatchesMenuChoice))
+            {
+                _pendingMenu = gump;
+                _pendingButton = 0;
+            }
+            else if (!_repliedToMenu)
                 Status = $"Menu did not offer an unambiguous {recipe.Name} choice.";
             return;
         }

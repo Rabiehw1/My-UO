@@ -24,7 +24,8 @@ internal sealed record MageCraftRecipe(string Name, MageCraftTool Tool, int Skil
         plain = Regex.Replace(plain, @"(?:^\s*(?:(?:a|an|the)\s+)?\[\s*level\s+\d+\s*\]\s*|\s*\[\s*by\b[^\]]*\]\s*$)", "");
         plain = plain.Replace("night sight", "nightsight").Replace("elixer", "elixir")
             .Replace("dragons blood", "dragon blood").Replace("dragon's blood", "dragon blood")
-            .Replace("tamala", "tamla").Replace("wyrm's heart", "wyrm heart").Replace("batwing", "bat wing");
+            .Replace("tamala", "tamla")
+            .Replace("serpent’s", "serpent").Replace("serpent's", "serpent").Replace("serpent scales", "serpent scale").Replace("wyrm's heart", "wyrm heart").Replace("batwing", "bat wing");
         return string.Join(" ", Regex.Split(plain, "[^a-z0-9]+")
             .Where(word => word is not ("" or "a" or "an" or "the" or "potion" or "potions" or "scroll" or "scrolls" or "normal"))
             .Order(StringComparer.Ordinal));
@@ -39,7 +40,7 @@ internal static class MageCraftRecipes
     // The listed material amounts are before the shard's mage specialization discounts.
     internal static readonly MageCraftRecipe[] All =
     [
-        new("Recall scroll", MageCraftTool.Spellbook, 60, "1 blank scroll; Recall in a Magery spellbook", 0x0E34, "", "Recall"),
+        new("Recall scroll", MageCraftTool.Spellbook, 60, "1 blank scroll; Recall in a Magery spellbook", 0x0E34, "Blank scroll", "Recall"),
         Mortar("Lesser Heal", 14, 0x0F85, "1 Ginseng"),
         Mortar("Heal", 60, 0x0F85, "4 Ginseng"),
         Mortar("Greater Heal", 85, 0x0F85, "9 Ginseng"),
@@ -118,7 +119,7 @@ internal static class MageCraftRecipes
     } : recipe.Starter;
 
     private static MageCraftRecipe Mortar(string name, int skill, ushort reagent, string materials, params string[] aliases) =>
-        new(name, MageCraftTool.Mortar, skill, materials, reagent, "", aliases);
+        new(name, MageCraftTool.Mortar, skill, materials, reagent, materials[(materials.IndexOf(' ') + 1)..], aliases);
 
     private static MageCraftRecipe Pagan(string name, int skill, string starter, string materials) =>
         new(name, MageCraftTool.HeatingStand, skill, materials, 0, starter);

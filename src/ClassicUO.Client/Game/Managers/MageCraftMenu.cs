@@ -30,6 +30,12 @@ internal static class MageCraftMenu
     internal static bool IsRecordedPoisonType(MageCraftRecipe recipe, ushort graphic, ushort hue) =>
         recipe.Name == "Lesser Poison" && graphic == 0x0F0A && hue == 0;
 
+    internal static bool IsMakeWhatPrompt(string? text) =>
+        string.Equals(text?.Trim(), "Make what?", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool ConfirmsSharedMenu(bool owned, bool makeWhat, int relatedChoices) =>
+        relatedChoices >= 2 || (relatedChoices == 1 && (owned || makeWhat));
+
     internal static bool IsCraftPrompt(string? text) =>
         text != null && (text.Contains("alchemy", StringComparison.OrdinalIgnoreCase) ||
         text.Contains("what would you like to make", StringComparison.OrdinalIgnoreCase) ||

@@ -54,6 +54,7 @@ internal sealed class MageCraftGump : Gump
         Add(Fill(22, 28, 107, 1, Bronze));
         Add(Fill(381, 28, 107, 1, Bronze));
         var craft = world.MageCraft;
+        bool liveShard = craft.IsLiveShard;
         Add(Fill(17, 52, 476, 1, Divider));
         Add(Caption("Recipe", 22, 61, 270, 17));
         Add(Caption("Skill", 345, 61, 42, 17, center: true));
@@ -95,7 +96,8 @@ internal sealed class MageCraftGump : Gump
             var label = Caption(recipe.Name, 49, y + 9, 270, 17);
             label.AcceptMouseInput = true;
             string materials = recipe.Tool == MageCraftTool.Mortar ? $"{recipe.Materials}, 1 empty bottle" : recipe.Materials;
-            label.SetTooltip(materials);
+            string starter = MageCraftRecipes.StarterFor(recipe, liveShard);
+            label.SetTooltip($"Start with: {starter}\n{materials}");
             contents.Add(label);
             contents.Add(Caption(recipe.Skill.ToString(), 326, y + 9, 42, 17, center: true));
 
@@ -110,7 +112,7 @@ internal sealed class MageCraftGump : Gump
 
         Add(Fill(17, 423, 476, 1, Divider));
         _closeToOmegaCrate = new Checkbox(0x00D2, 0x00D3, "Close to Omega Crate", 1, 0x0386) { X = 20, Y = 432 };
-        _closeToOmegaCrate.SetTooltip("When you are near an Omega Crate, the shard can pull potion ingredients from it. Keep the starting ingredient in your backpack so Mage Craft can target it.");
+        _closeToOmegaCrate.SetTooltip("When you are near an Omega Crate, the shard can pull potion ingredients from it. Keep the starting ingredient in your backpack so Mage Craft can target it. For Rebirth, Mage Craft will brew a missing Elixir first.");
         Add(_closeToOmegaCrate);
         Add(_start = new CraftButton(310, 459, 88, 34, "Craft", Start, primary: true));
         Add(_stop = new CraftButton(404, 459, 88, 34, "Stop", craft.Cancel));

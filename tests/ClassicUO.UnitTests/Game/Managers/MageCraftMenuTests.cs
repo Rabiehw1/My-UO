@@ -7,6 +7,27 @@ namespace ClassicUO.UnitTests.Game.Managers;
 public sealed class MageCraftMenuTests
 {
     [Theory]
+    [InlineData("Recall scroll", true, "Blank scroll")]
+    [InlineData("Greater Strength", true, "Mandrake Root")]
+    [InlineData("Greater Homeric Might", true, "Dragon Blood")]
+    [InlineData("Grand Mage Refresh Elixir", true, "Amethyst")]
+    [InlineData("Grand Mage Refresh Elixir", false, "Blackmoor")]
+    public void ExposesTheStartingIngredientForRecipeTooltips(string name, bool live, string starter)
+    {
+        var recipe = MageCraftRecipes.All.Single(entry => entry.Name == name);
+        Assert.Equal(starter, MageCraftRecipes.StarterFor(recipe, live));
+    }
+
+    [Theory]
+    [InlineData("100 Serpent's Scales")]
+    [InlineData("a Serpent’s Scale")]
+    [InlineData("Serpent Scales")]
+    public void RecognizesSerpentScaleIngredientTooltip(string label)
+    {
+        Assert.Equal(MageCraftRecipe.Normalize("Serpent Scale"), MageCraftRecipe.Normalize(label));
+    }
+
+    [Theory]
     [InlineData("Greater Cure", "Cure potion (greater) (90 skill)", true)]
     [InlineData("Greater Cure", "<basefont color=#ffd088>Greater</basefont>", true)]
     [InlineData("Greater Cure", "Normal potion", false)]
@@ -55,6 +76,17 @@ public sealed class MageCraftMenuTests
         Assert.True(MageCraftMenu.IsRecordedPoisonType(lesser, 0x0F0A, 0));
         Assert.False(MageCraftMenu.IsRecordedPoisonType(lesser, 0x0F0A, 1));
         Assert.False(MageCraftMenu.IsRecordedPoisonType(normal, 0x0F0A, 0));
+    }
+
+    [Theory]
+    [InlineData(false, "Make what?", 1, true)]
+    [InlineData(true, "Potions", 1, true)]
+    [InlineData(false, "Potions", 2, true)]
+    [InlineData(false, "Potions", 1, false)]
+    [InlineData(true, "Make what?", 0, false)]
+    public void ConfirmsSharedMenuFromItsSourceAndRecognizedChoices(bool owned, string title, int choices, bool expected)
+    {
+        Assert.Equal(expected, MageCraftMenu.ConfirmsSharedMenu(owned, MageCraftMenu.IsMakeWhatPrompt(title), choices));
     }
 
     [Theory]
