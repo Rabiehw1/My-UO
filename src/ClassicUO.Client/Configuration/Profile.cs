@@ -802,6 +802,7 @@ namespace ClassicUO.Configuration
         public bool JournalTransparencyWhenInactive { get; set => SetProperty(ref field, value); } = false;
         [Obsolete("Remove on/after 10/17/26")]
         public bool HideJournalTimestamp { get; set => SetProperty(ref field, value); } = false;
+        public bool ColorItemIdLoot { get; set => SetProperty(ref field, value); }
         public bool HideJournalSystemPrefix { get; set => SetProperty(ref field, value); } = false;
 
         public bool ClassifySystemMessagesAsGlobalChat { get; set => SetProperty(ref field, value); } = false;

@@ -58,6 +58,8 @@ namespace ClassicUO.Game.Managers
 
         public TextType TextType { get; }
 
+        internal ItemIdLootColors.Result ItemIdLoot { get; init; }
+
         internal bool SuppressOnScreen { get; init; }
     }
 }

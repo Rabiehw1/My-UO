@@ -43,6 +43,7 @@ namespace ClassicUO.Game.Managers
     public sealed class MessageManager
     {
         private readonly World _world;
+        private readonly ItemIdLootColors _itemIdLootColors = new();
         private readonly OnScreenMessageFilter _onScreenFilter = new();
 
         public MessageManager(World world)
@@ -302,7 +303,11 @@ namespace ClassicUO.Game.Managers
                         textType,
                         unicode,
                         lang
-                    ) { SuppressOnScreen = suppressOnScreen }
+                    )
+                    {
+                        SuppressOnScreen = suppressOnScreen,
+                        ItemIdLoot = _itemIdLootColors.Observe(text, textType, currentProfile?.ColorItemIdLoot == true, Environment.TickCount64)
+                    }
                 );
         }
 

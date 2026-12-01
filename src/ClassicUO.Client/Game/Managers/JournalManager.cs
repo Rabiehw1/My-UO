@@ -19,6 +19,10 @@ namespace ClassicUO.Game.Managers
         public static Deque<JournalEntry> Entries { get; } = new(Constants.MAX_JOURNAL_HISTORY_COUNT);
 
         public void Add(string text, ushort hue, string name, TextType type, bool isunicode = true, MessageType messageType = MessageType.Regular)
+            => Add(text, hue, name, type, isunicode, messageType, null);
+
+        internal void Add(string text, ushort hue, string name, TextType type, bool isunicode, MessageType messageType,
+            ItemIdLootColors.Result itemIdLoot)
         {
             if (string.IsNullOrWhiteSpace(text))
                 return;
@@ -48,6 +52,7 @@ namespace ClassicUO.Game.Managers
             entry.Time = timeNow;
             entry.TextType = type;
             entry.MessageType = messageType;
+            entry.ItemIdLoot = itemIdLoot;
 
             if (ProfileManager.CurrentProfile != null && ProfileManager.CurrentProfile.ForceUnicodeJournal)
             {
@@ -177,5 +182,6 @@ namespace ClassicUO.Game.Managers
         public TextType TextType;
         public DateTime Time;
         public MessageType MessageType;
+        internal ItemIdLootColors.Result ItemIdLoot;
     }
 }

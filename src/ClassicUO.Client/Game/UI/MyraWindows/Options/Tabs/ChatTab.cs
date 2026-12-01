@@ -96,6 +96,11 @@ public static class ChatTab
                 new Accessor<bool>(() => profile.HideJournalSystemPrefix),
                 search: new SearchMetadata(TazLang.Get("mog_chattab_journal_journalhidesystemprefix"))
             ),
+            Option.Checkbox(
+                TazLang.Get("itemid_loot_colors", "Color Item ID results by loot priority"),
+                new Accessor<bool>(() => profile.ColorItemIdLoot),
+                search: new SearchMetadata(TazLang.Get("itemid_loot_colors", "Color Item ID results by loot priority"))
+            ),
             OptionsUi.CheckBoxGroup(
                 new PropertyBinder(
                     new Accessor<bool>(() => profile.ClassifySystemMessagesAsGlobalChat),

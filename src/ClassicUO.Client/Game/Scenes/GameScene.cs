@@ -397,7 +397,7 @@ namespace ClassicUO.Game.Scenes
                     ProfileManager.CurrentProfile?.SystemMessageGlobalChatRegex
                 );
 
-                _world.Journal.Add(text, hue, name, e.TextType, e.IsUnicode, journalMessageType);
+                _world.Journal.Add(text, hue, name, e.TextType, e.IsUnicode, journalMessageType, e.ItemIdLoot);
             }
         }
 

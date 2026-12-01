@@ -418,7 +418,7 @@ namespace ClassicUO.Game.UI.Gumps
                 text = $"{journalEntry.Name}: {journalEntry.Text}";
             }
             _journalArea.AddEntry(text, journalEntry.Hue, journalEntry.Time, journalEntry.TextType, journalEntry.MessageType,
-                MessageManager.GetItemIdDisplayColor(journalEntry.Text, journalEntry.Hue, journalEntry.TextType));
+                MessageManager.GetItemIdDisplayColor(journalEntry.Text, journalEntry.Hue, journalEntry.TextType), journalEntry.ItemIdLoot);
         }
 
         private void InitJournalEntries()
@@ -613,7 +613,10 @@ namespace ClassicUO.Game.UI.Gumps
                             if (!hideTimestamp)
                                 journalEntry.TimeStamp.Draw(batcher, x, textY);
 
-                            journalEntry.EntryText.Draw(batcher, textX, textY);
+                            if (ProfileManager.CurrentProfile.ColorItemIdLoot && journalEntry.ItemIdLoot is { } loot)
+                                journalEntry.EntryText.Draw(batcher, textX, textY, loot.Color);
+                            else
+                                journalEntry.EntryText.Draw(batcher, textX, textY);
                         }
                         my += journalEntry.EntryText.Height;
                     }
@@ -696,7 +699,7 @@ namespace ClassicUO.Game.UI.Gumps
                 }
             }
 
-            public void AddEntry(string text, ushort hue, DateTime time, TextType text_type, MessageType messageType, Color? displayColor)
+            internal void AddEntry(string text, ushort hue, DateTime time, TextType text_type, MessageType messageType, Color? displayColor, ItemIdLootColors.Result itemIdLoot)
             {
                 bool maxScroll = _scrollBar.Value == _scrollBar.MaxValue && !AutoScrollPaused;
 
@@ -732,7 +735,7 @@ namespace ClassicUO.Game.UI.Gumps
                         _nextEntryOrder++,
                         text_type,
                         messageType
-                    ));
+                    ) { ItemIdLoot = itemIdLoot });
 
                 if (maxScroll)
                 {
@@ -1238,6 +1241,7 @@ namespace ClassicUO.Game.UI.Gumps
             public string TimestampText { get; }
             public int Order { get; }
             public int TextLength => _textIndexToRawOffset.Length - 1;
+            internal ItemIdLootColors.Result ItemIdLoot { get; init; }
             public TextType TextType { get; }
             public MessageType MessageType { get; }
 

@@ -245,17 +245,17 @@ namespace ClassicUO.Game.UI.Gumps
                 case MessageType.System:
                     if (!string.IsNullOrEmpty(e.Name) && !e.Name.Equals("system", StringComparison.InvariantCultureIgnoreCase))
                     {
-                        AddLine($"{e.Name}: {e.Text}", e.Font, e.Hue, e.IsUnicode, displayColor);
+                        AddLine($"{e.Name}: {e.Text}", e.Font, e.Hue, e.IsUnicode, displayColor, e.ItemIdLoot);
                     }
                     else
                     {
-                        AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor);
+                        AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor, e.ItemIdLoot);
                     }
 
                     break;
 
                 case MessageType.Label when e.Parent == null || !SerialHelper.IsValid(e.Parent.Serial):
-                    AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor);
+                    AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor, e.ItemIdLoot);
 
                     break;
 
@@ -282,7 +282,7 @@ namespace ClassicUO.Game.UI.Gumps
                     {
                         if (string.IsNullOrEmpty(e.Name) || e.Name.Equals("system", StringComparison.InvariantCultureIgnoreCase))
                         {
-                            AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor);
+                            AddLine(e.Text, e.Font, e.Hue, e.IsUnicode, displayColor, e.ItemIdLoot);
                         }
                     }
 
@@ -332,7 +332,7 @@ namespace ClassicUO.Game.UI.Gumps
         public void AddLine(string text, byte font, ushort hue, bool isunicode) =>
             AddLine(text, font, hue, isunicode, null);
 
-        private void AddLine(string text, byte font, ushort hue, bool isunicode, Microsoft.Xna.Framework.Color? displayColor)
+        private void AddLine(string text, byte font, ushort hue, bool isunicode, Microsoft.Xna.Framework.Color? displayColor, ItemIdLootColors.Result itemIdLoot = null)
         {
             if (_textEntries.Count >= 30)
             {
@@ -344,13 +344,13 @@ namespace ClassicUO.Game.UI.Gumps
 
             ChatLineTime last = _textEntries.Last?.Value;
 
-            if (last != null && last.Duplicate(text, hue, displayColor))
+            if (itemIdLoot == null && last != null && last.Duplicate(text, hue, displayColor))
             {
                 last.IncreaseCount();
                 return;
             }
 
-            _textEntries.AddLast(new ChatLineTime(text, font, isunicode, hue, displayColor));
+            _textEntries.AddLast(new ChatLineTime(text, font, isunicode, hue, displayColor, itemIdLoot));
         }
 
         internal void Resize()
@@ -921,13 +921,15 @@ namespace ClassicUO.Game.UI.Gumps
             private string text;
             private int count = 1;
             private readonly ushort _hue;
+            private readonly ItemIdLootColors.Result _itemIdLoot;
             private readonly Microsoft.Xna.Framework.Color? _displayColor;
 
-            public ChatLineTime(string text, byte font, bool isunicode, ushort hue, Microsoft.Xna.Framework.Color? displayColor)
+            public ChatLineTime(string text, byte font, bool isunicode, ushort hue, Microsoft.Xna.Framework.Color? displayColor, ItemIdLootColors.Result itemIdLoot)
             {
                 this.text = text;
                 _hue = hue;
                 _displayColor = displayColor;
+                _itemIdLoot = itemIdLoot;
                 var options = new TextBox.RTLOptions { Width = ProfileManager.GlobalSettings.SystemChatMaxWidth, StrokeEffect = true };
                 textBox = TextBox.GetOne(text, ProfileManager.CurrentProfile.GameWindowSideChatFont, ProfileManager.CurrentProfile.GameWindowSideChatFontSize, displayColor ?? TextBox.ConvertHueToColor(hue), options);
                 _createdTime = Time.Ticks + Constants.TIME_DISPLAY_SYSTEM_MESSAGE_TEXT;
@@ -940,7 +942,7 @@ namespace ClassicUO.Game.UI.Gumps
             public int TextHeight => textBox?.Height ?? 0;
 
             public bool Duplicate(string text, ushort hue, Microsoft.Xna.Framework.Color? displayColor) =>
-                this.text == text && _displayColor == displayColor && (displayColor == null || _hue == hue);
+                _itemIdLoot == null && this.text == text && _displayColor == displayColor && (displayColor == null || _hue == hue);
 
             public void IncreaseCount()
             {
@@ -957,7 +959,10 @@ namespace ClassicUO.Game.UI.Gumps
             }
 
 
-            public bool Draw(UltimaBatcher2D batcher, int x, int y) => !IsDisposed && textBox.Draw(batcher, x, y);
+            public bool Draw(UltimaBatcher2D batcher, int x, int y) => !IsDisposed &&
+                (ProfileManager.CurrentProfile.ColorItemIdLoot && _itemIdLoot != null
+                    ? textBox.Draw(batcher, x, y, _itemIdLoot.Color)
+                    : textBox.Draw(batcher, x, y));
 
             public override string ToString() => Text;
 
