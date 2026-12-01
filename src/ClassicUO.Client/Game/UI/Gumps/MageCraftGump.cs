@@ -110,7 +110,7 @@ internal sealed class MageCraftGump : Gump
 
         Add(Fill(17, 423, 476, 1, Divider));
         _closeToOmegaCrate = new Checkbox(0x00D2, 0x00D3, "Close to Omega Crate", 1, 0x0386) { X = 20, Y = 432 };
-        _closeToOmegaCrate.SetTooltip("Let the shard check potion ingredients. Keep the starting item available to target.");
+        _closeToOmegaCrate.SetTooltip("When you are near an Omega Crate, the shard can pull potion ingredients from it. Keep the starting ingredient in your backpack so Mage Craft can target it.");
         Add(_closeToOmegaCrate);
         Add(_start = new CraftButton(310, 459, 88, 34, "Craft", Start, primary: true));
         Add(_stop = new CraftButton(404, 459, 88, 34, "Stop", craft.Cancel));
