@@ -44,4 +44,14 @@ public sealed class MageCraftMenuTests
         Assert.False(MageCraftMenu.IsRecordedPoisonType(lesser, 0x0F0A, 1));
         Assert.False(MageCraftMenu.IsRecordedPoisonType(normal, 0x0F0A, 0));
     }
+
+    [Theory]
+    [InlineData("[Level 4] Phandel's Fabulous Intellect [By Tiroc]", true)]
+    [InlineData("[Level 5] Phandel’s Fabulous Intellect Potion", true)]
+    [InlineData("[Level 5] Phandel's Fantastic Intellect [By Tiroc]", false)]
+    public void MatchesPhandelRecipeIndependentlyOfItemLevel(string label, bool matches)
+    {
+        var recipe = MageCraftRecipes.All.Single(entry => entry.Name == "Phandel's Fabulous Intellect");
+        Assert.Equal(matches, recipe.Matches(label));
+    }
 }

@@ -152,6 +152,8 @@ internal sealed class MageCraftGump : Gump
                 "Tamla Heal" => (0x0F0C, 0x009B),
                 "Grand Mage Refresh Elixir" => (0x0EFC, 0x0486),
                 "Dispel" => (0x0F04, 0x0502),
+                "Totem" => (0x2009, 0x02EA),
+                "Phandel's Fine Intellect" or "Phandel's Fabulous Intellect" or "Phandel's Fantastic Intellect" => (0x0E2A, 0x0000),
                 _ => (0x0EFC, 0)
             }
         };
@@ -230,7 +232,10 @@ internal sealed class MageCraftGump : Gump
         foreach (var (recipe, quantity) in _rows)
             if (int.TryParse(quantity.Text, out int count) && count > 0)
                 orders.Add((recipe, count));
-        World.MageCraft.Start(orders);
+        if (World.MageCraft.Start(orders))
+            foreach (var (recipe, quantity) in _rows)
+                if (recipe.Tool != MageCraftTool.Spellbook)
+                    quantity.SetText(string.Empty);
     }
 
     public override void Update()

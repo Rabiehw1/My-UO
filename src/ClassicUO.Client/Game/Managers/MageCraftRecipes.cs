@@ -19,6 +19,7 @@ internal sealed record MageCraftRecipe(string Name, MageCraftTool Tool, int Skil
     {
         string plain = Regex.Replace(WebUtility.HtmlDecode(text ?? ""), "<[^>]*>", " ").ToLowerInvariant();
         plain = Regex.Replace(plain, @"^\s*\d+\s+", "");
+        plain = Regex.Replace(plain, @"(?:^\s*\[\s*level\s+\d+\s*\]\s*|\s*\[\s*by\b[^\]]*\]\s*$)", "");
         plain = plain.Replace("night sight", "nightsight").Replace("elixer", "elixir")
             .Replace("dragons blood", "dragon blood").Replace("dragon's blood", "dragon blood")
             .Replace("wyrm's heart", "wyrm heart").Replace("batwing", "bat wing");
@@ -30,6 +31,8 @@ internal sealed record MageCraftRecipe(string Name, MageCraftTool Tool, int Skil
 
 internal static class MageCraftRecipes
 {
+    internal const string GrandMageRefreshElixir = "Grand Mage Refresh Elixir";
+
     // Zuluhotel Omega Info Vault: skills/alchemy and skills/inscription.
     // The listed material amounts are before the shard's mage specialization discounts.
     internal static readonly MageCraftRecipe[] All =
@@ -64,7 +67,7 @@ internal static class MageCraftRecipes
         Pagan("Lesser Mego Invulnerability", 30, "Serpent Scale", "1 Serpent Scale, 1 Ginseng"),
         Pagan("Mego Invulnerability", 50, "Serpent Scale", "4 Serpent Scale, 3 Ginseng"),
         Pagan("Greater Mego Invulnerability", 80, "Serpent Scale", "6 Serpent Scale, 5 Ginseng"),
-        Pagan("Grand Mage Refresh Elixir", 130, "Blackmoor", "15 Blackmoor, 3 Amethyst"),
+        Pagan(GrandMageRefreshElixir, 130, "Blackmoor", "15 Blackmoor, 3 Amethyst"),
         Pagan("Homeric Might", 40, "Dragon Blood", "1 Dragon Blood, 1 Greater Strength potion"),
         Pagan("Greater Homeric Might", 75, "Dragon Blood", "4 Dragon Blood, 1 Greater Strength potion"),
         Pagan("Tamla Heal", 115, "Wyrm Heart", "1 Greater Heal potion, 3 Wyrm Heart, 2 Dragon Blood, 3 Star Sapphire"),

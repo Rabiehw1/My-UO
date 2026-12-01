@@ -36,6 +36,7 @@ internal sealed class MageCraft(World world)
     private ushort _outputGraphic, _outputHue;
     private long _deadline, _nextAttempt, _nextResultCheck;
     private bool _repliedToMenu, _confirmedMenu, _unexpectedOutput, _liveOmega;
+    private bool IsLiveRefreshElixir => _liveOmega && _recipe?.Name == MageCraftRecipes.GrandMageRefreshElixir;
     private string? _lastIssue;
 
     internal bool Running => _step != Step.Idle;
@@ -46,19 +47,19 @@ internal sealed class MageCraft(World world)
          ((tool == MageCraftTool.HeatingStand || (_liveOmega && tool == MageCraftTool.Mortar)) &&
           item.OnGround && item.Distance <= 2));
 
-    internal void Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders)
+    internal bool Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders)
     {
         if (Running)
-            return;
+            return false;
         if (!world.InGame || world.Player is not { IsDead: false } player)
         {
             Status = "You need a living character in game.";
-            return;
+            return false;
         }
         if (TrainerManager.Instance.IsRunning)
         {
             Status = "Stop skill training before starting Mage Craft.";
-            return;
+            return false;
         }
         foreach (var order in orders)
             if (order.Quantity > 0)
@@ -66,7 +67,7 @@ internal sealed class MageCraft(World world)
         if (_orders.Count == 0)
         {
             Status = "Enter at least one quantity.";
-            return;
+            return false;
         }
 
         _player = player.Serial;
@@ -81,6 +82,7 @@ internal sealed class MageCraft(World world)
         _step = Step.Ready;
         Status = "Starting craft queue.";
         world.ServerGumpReceived += OnGump;
+        return true;
     }
 
     internal void Cancel() => Finish(Running ? $"Stopped after crafting {_made} of {_requested}." : Status);
@@ -200,11 +202,12 @@ internal sealed class MageCraft(World world)
                     : item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
                 _ => HasName(item, "Heating Stand")
             }));
+        string starterName = IsLiveRefreshElixir ? "Amethyst" : recipe.Starter;
         var starter = supplies.Where(item => recipe.StarterGraphic != 0
                 ? scroll || (_liveOmega && recipe.Tool == MageCraftTool.Mortar)
                     ? MatchesItemType(item, recipe.StarterGraphic, 0)
                     : item.OriginalGraphic == recipe.StarterGraphic
-                : HasName(item, recipe.Starter))
+                : HasName(item, starterName))
             .OrderByDescending(item => item.Amount).FirstOrDefault();
         if (scroll && (tool == null || !ShardSpellCaster.Instance.IsMageryBook(tool) || !ToolInReach(tool, recipe.Tool)))
         {
@@ -229,8 +232,10 @@ internal sealed class MageCraft(World world)
         _openingContainer = 0;
         _tool = tool.Serial;
         _starter = starter.Serial;
-        _outputGraphic = scroll ? (ushort)0x1F4C : (ushort)0; // Recall scroll.
-        _outputHue = 0;
+        // Live produces the elixir directly after the Amethyst target.
+        (_outputGraphic, _outputHue) = IsLiveRefreshElixir
+            ? ((ushort)0x0EFC, (ushort)0x0486)
+            : (scroll ? (ushort)0x1F4C : (ushort)0, (ushort)0);
         _repliedToMenu = _confirmedMenu = _unexpectedOutput = false;
         _inventory.Clear();
         _queried.Clear();
@@ -440,11 +445,11 @@ internal sealed class MageCraft(World world)
         return true;
     }
 
-    private bool CanReply => _step == Step.Result && !_repliedToMenu && _pendingMenu == null && Time.Ticks < _deadline;
+    private bool CanReply => !IsLiveRefreshElixir && _step == Step.Result && !_repliedToMenu && _pendingMenu == null && Time.Ticks < _deadline;
 
     private void OnGump(Gump gump, string[] text)
     {
-        if (_step is not (Step.Circle or Step.Result) || _pendingMenu != null || _confirmedMenu || Time.Ticks >= _deadline ||
+        if (IsLiveRefreshElixir || _step is not (Step.Circle or Step.Result) || _pendingMenu != null || _confirmedMenu || Time.Ticks >= _deadline ||
             gump.World != world || !gump.IsFromServer)
             return;
 
@@ -493,12 +498,15 @@ internal sealed class MageCraft(World world)
             int added = Math.Max(1, (int)item.Amount) - _inventory.GetValueOrDefault(item.Serial);
             if (added <= 0 || !InPack(item))
                 continue;
-            if ((_outputGraphic != 0 && item.Graphic == _outputGraphic && item.Hue == _outputHue) ||
-                HasRecipeName(item, _recipe!))
+            bool matchesType = _outputGraphic != 0 && (IsLiveRefreshElixir
+                ? MatchesItemType(item, _outputGraphic, _outputHue)
+                : item.Graphic == _outputGraphic && item.Hue == _outputHue);
+            if (matchesType || HasRecipeName(item, _recipe!))
                 produced += added;
-            else if (_recipe!.Tool != MageCraftTool.Spellbook && item.Graphic is >= 0x0F04 and <= 0x0F0D or 0x0EFC)
+            else if (_recipe!.Tool != MageCraftTool.Spellbook && !item.ItemData.IsContainer)
             {
-                if (MageCraftRecipes.All.Any(recipe => recipe.Tool != MageCraftTool.Spellbook && HasRecipeName(item, recipe)))
+                if ((item.Graphic is >= 0x0F04 and <= 0x0F0D or 0x0EFC) &&
+                    MageCraftRecipes.All.Any(recipe => recipe.Tool != MageCraftTool.Spellbook && HasRecipeName(item, recipe)))
                     _unexpectedOutput = true;
                 else if (_queried.Add(item.Serial))
                 {
