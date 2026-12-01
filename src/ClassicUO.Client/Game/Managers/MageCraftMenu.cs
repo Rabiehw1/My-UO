@@ -67,13 +67,17 @@ internal static class MageCraftMenu
         };
     }
 
-    internal static int? FindReply(Gump gump, Func<string, bool> matchesLabel)
+    internal static int? FindReply(Gump gump, Func<string, bool> matchesLabel, bool pageSwitch = false, bool activePageOnly = false)
     {
+        bool VisiblePage(Control control) => !activePageOnly || control.Page == 0 || control.Page == Math.Max(1, gump.ActivePage);
         var buttons = gump.FindControls<Button>()
-            .Where(button => !button.IsDisposed && button.ButtonAction == ButtonAction.Activate && button.ButtonID > 0)
+            .Where(button => !button.IsDisposed && VisiblePage(button) && (pageSwitch
+                ? button.ButtonAction == ButtonAction.SwitchPage && button.ToPage > 0
+                : button.ButtonAction == ButtonAction.Activate && button.ButtonID > 0))
             .ToArray();
         double scale = ProfileManager.CurrentProfile?.ServerGumpScale ?? 1;
         var replies = gump.Children.OfType<Control>()
+            .Where(VisiblePage)
             .Select(control => (Control: control, Text: control switch
             {
                 Label label => label.Text,
@@ -95,7 +99,7 @@ internal static class MageCraftMenu
                     adjacent[0].Vertical * 3 + Math.Abs(adjacent[0].Horizontal) ==
                     adjacent[1].Vertical * 3 + Math.Abs(adjacent[1].Horizontal)))
                     return (int?)null;
-                return adjacent[0].Button.ButtonID;
+                return pageSwitch ? adjacent[0].Button.ToPage : adjacent[0].Button.ButtonID;
             }).OfType<int>().Distinct().Take(2).ToArray();
         return replies.Length == 1 ? replies[0] : null;
     }

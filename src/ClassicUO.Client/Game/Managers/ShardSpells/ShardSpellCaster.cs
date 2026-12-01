@@ -9,6 +9,7 @@ using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using System.Text.RegularExpressions;
 using ClassicUO.Configuration;
+using ClassicUO.Game.GameObjects;
 using ClassicUO.Utility;
 
 namespace ClassicUO.Game.Managers.ShardSpells;
@@ -111,12 +112,23 @@ internal sealed class ShardSpellCaster : IDisposable
     /// <returns>The picked book's serial, or 0 if none was picked.</returns>
     public uint GetBookSerial(ShardSpellBook book) => Settings.BookSerials.GetValueOrDefault(book.ToString());
 
+    private const string MageryBookKey = "Magery";
+    internal uint MageryBookSerial => Settings.BookSerials.GetValueOrDefault(MageryBookKey);
+
+    internal bool IsMageryBook(Item item) =>
+        !item.IsDestroyed && item.OriginalGraphic is 0x0EFA or 0x0EFB &&
+        !Settings.BookSerials.Any(entry => entry.Key != MageryBookKey && entry.Value == item.Serial);
+
+    internal void SetMageryBookSerial(uint serial) => SaveBookSerial(MageryBookKey, serial);
+
     /// <summary>Remembers the player's copy of <paramref name="book" /> and saves.</summary>
     /// <param name="book">Book type.</param>
     /// <param name="serial">Item serial of the player's book.</param>
-    public void SetBookSerial(ShardSpellBook book, uint serial)
+    public void SetBookSerial(ShardSpellBook book, uint serial) => SaveBookSerial(book.ToString(), serial);
+
+    private void SaveBookSerial(string book, uint serial)
     {
-        Settings.BookSerials[book.ToString()] = serial;
+        Settings.BookSerials[book] = serial;
         Settings.Save();
     }
 

@@ -169,9 +169,10 @@ internal static class InscriptionTrainer
             }
         }
         if (best != 0 || skill < 200) return best;
+        if (Carried(world, caster.MageryBookSerial))
+            return caster.MageryBookSerial;
         foreach (var item in world.Items.Values)
-            if (item.Graphic is 0x0EFA or 0x0EFB && Carried(world, item.Serial) &&
-                !caster.Settings.BookSerials.ContainsValue(item.Serial))
+            if (caster.IsMageryBook(item) && Carried(world, item.Serial))
                 return item.Serial;
         return 0;
     }

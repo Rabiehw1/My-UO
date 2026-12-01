@@ -106,11 +106,28 @@ internal static class ShardSpellBooksTabContent
         AgentPageInteraction interaction)
     {
         var (header, disclosure, glyph) = BuildHeader(TazLang.Get("shardspells_magery"), "magery");
-        header.AddWidget(new MyraLabel(TazLang.Get("shardspells_magery_status"), MyraLabel.TextStyle.P)
+        var caster = ShardSpellCaster.Instance;
+        var bookStatus = new MyraLabel("", MyraLabel.TextStyle.P)
         {
             VerticalAlignment = VerticalAlignment.Center,
             TextColor = DesktopAssistantTheme.SecondaryText
-        }, 0, 1);
+        };
+        var pickBook = DesktopAssistantTheme.ActionButton(TazLang.Get("shardspells_set_book"));
+        pickBook.Id = "spell-pick-book-magery";
+        pickBook.Visible = false;
+        pickBook.Click += (_, _) => interaction.SelectTarget(target =>
+        {
+            if (target is Item item && caster.IsMageryBook(item))
+            {
+                caster.SetMageryBookSerial(item.Serial);
+                UpdateBinding();
+            }
+            else
+                GameActions.Print("Select a regular Magery spellbook.", Constants.HUE_WARN);
+        });
+        header.AddWidget(bookStatus, 0, 1);
+        header.AddWidget(pickBook, 0, 2);
+        UpdateBinding();
 
         var circles = new VerticalStackPanel { Padding = new Thickness(8, 0, 0, 0), Visible = false };
         string[] circleNames = SpellsMagery.CircleNames;
@@ -131,8 +148,17 @@ internal static class ShardSpellBooksTabContent
         return (section, disclosure, expanded =>
         {
             glyph.Text = expanded ? EXPANDED_GLYPH : COLLAPSED_GLYPH;
-            circles.Visible = expanded;
+            pickBook.Visible = circles.Visible = expanded;
         });
+
+        void UpdateBinding()
+        {
+            uint serial = caster.MageryBookSerial;
+            bookStatus.Text = serial == 0
+                ? TazLang.Get("shardspells_book_unbound")
+                : TazLang.Get("shardspells_book_bound", [$"0x{serial:X8}"]);
+            pickBook.Text = TazLang.Get(serial == 0 ? "shardspells_set_book" : "shardspells_change_book");
+        }
     }
 
     private static VerticalStackPanel BuildMageryCircle(string name, int circle, int firstId, int lastId,

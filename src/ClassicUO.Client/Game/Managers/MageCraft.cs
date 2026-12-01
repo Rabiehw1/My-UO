@@ -3,6 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ClassicUO.Configuration;
+using ClassicUO.Game.Data;
+using ClassicUO.Game.Managers.ShardSpells;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers.Trainer;
 using ClassicUO.Game.UI.Controls;
@@ -14,7 +16,7 @@ namespace ClassicUO.Game.Managers;
 
 internal sealed class MageCraft(World world)
 {
-    private enum Step { Idle, Ready, Starter, Book, Result }
+    private enum Step { Idle, Ready, Starter, Book, Circle, Result }
 
     private readonly Queue<(MageCraftRecipe Recipe, int Quantity)> _orders = new();
     private readonly Dictionary<uint, int> _inventory = new();
@@ -24,6 +26,9 @@ internal sealed class MageCraft(World world)
     private long _openDeadline;
     private Gump? _pendingMenu;
     private int _pendingButton;
+    private bool _pendingPage;
+    private const int RecallSpellId = 32;
+    private const int RecallCircleIndex = (RecallSpellId - 1) / 8;
     private Step _step;
     private MageCraftRecipe? _recipe;
     private int _remaining, _made, _requested, _failures;
@@ -98,11 +103,23 @@ internal sealed class MageCraft(World world)
             return;
         }
 
-        if (_step == Step.Result && _pendingMenu is { } gump)
+        if (_pendingMenu is { } gump)
         {
             _pendingMenu = null;
             if (!gump.IsDisposed)
             {
+                if (_step == Step.Circle)
+                {
+                    AwaitSpellChoice();
+                    if (_pendingPage)
+                    {
+                        gump.ChangePage(_pendingButton);
+                        OnGump(gump, []);
+                    }
+                    else
+                        gump.OnButtonClick(_pendingButton);
+                    return;
+                }
                 _confirmedMenu = _repliedToMenu;
                 _repliedToMenu = true;
                 AwaitResult();
@@ -111,7 +128,7 @@ internal sealed class MageCraft(World world)
             }
         }
 
-        if (_step == Step.Result && Time.Ticks >= _nextResultCheck)
+        if (_step == Step.Result && (_recipe!.Tool != MageCraftTool.Spellbook || _repliedToMenu) && Time.Ticks >= _nextResultCheck)
         {
             _nextResultCheck = Time.Ticks + 200;
             int produced = CountNewOutput();
@@ -131,7 +148,13 @@ internal sealed class MageCraft(World world)
             }
         }
         if (Time.Ticks >= _deadline)
-            FailAttempt(_step == Step.Result ? "No matching output was confirmed." : "The target cursor did not arrive.");
+            FailAttempt(_step switch
+            {
+                Step.Circle => "The inscription menu did not offer the fourth circle.",
+                Step.Result when _recipe!.Tool == MageCraftTool.Spellbook && !_repliedToMenu => "The inscription menu did not offer Recall.",
+                Step.Result => "No matching output was confirmed.",
+                _ => "The target cursor did not arrive."
+            });
     }
 
     private void BeginAttempt()
@@ -148,7 +171,6 @@ internal sealed class MageCraft(World world)
         }
 
         MageCraftRecipe recipe = _recipe!;
-        var supplies = world.Items.Values.Where(InPack).ToArray();
         bool scroll = recipe.Tool == MageCraftTool.Spellbook;
         if (scroll && (world.Player.Skills?.FirstOrDefault(skill => skill?.Index == 23)?.ValueFixed ?? 0) < recipe.Skill * 10)
         {
@@ -162,28 +184,40 @@ internal sealed class MageCraft(World world)
             return;
         }
 
-        var tool = world.Items.Values.FirstOrDefault(item => ToolInReach(item, recipe.Tool) && (recipe.Tool switch
+        uint bookSerial = scroll ? ShardSpellCaster.Instance.MageryBookSerial : 0;
+        if (scroll && bookSerial == 0)
         {
-            MageCraftTool.Spellbook => (item.OriginalGraphic is 0x0EFA or 0x0EFB) &&
-                !ShardSpells.ShardSpellCaster.Instance.Settings.BookSerials.ContainsValue(item.Serial),
-            MageCraftTool.Mortar => _liveOmega
-                ? MatchesItemType(item, 0x0E9B, 0)
-                : item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
-            _ => HasName(item, "Heating Stand")
-        }));
+            Skip("Set your Magery spellbook in the Spell Books tab.");
+            return;
+        }
+
+        var supplies = world.Items.Values.Where(InPack).ToArray();
+        var tool = scroll ? world.Items.Get(bookSerial) :
+            world.Items.Values.FirstOrDefault(item => ToolInReach(item, recipe.Tool) && (recipe.Tool switch
+            {
+                MageCraftTool.Mortar => _liveOmega
+                    ? MatchesItemType(item, 0x0E9B, 0)
+                    : item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
+                _ => HasName(item, "Heating Stand")
+            }));
         var starter = supplies.Where(item => recipe.StarterGraphic != 0
-                ? _liveOmega && recipe.Tool == MageCraftTool.Mortar
+                ? scroll || (_liveOmega && recipe.Tool == MageCraftTool.Mortar)
                     ? MatchesItemType(item, recipe.StarterGraphic, 0)
                     : item.OriginalGraphic == recipe.StarterGraphic
                 : HasName(item, recipe.Starter))
             .OrderByDescending(item => item.Amount).FirstOrDefault();
+        if (scroll && (tool == null || !ShardSpellCaster.Instance.IsMageryBook(tool) || !ToolInReach(tool, recipe.Tool)))
+        {
+            Skip("The Magery spellbook set in Spell Books must be carried.");
+            return;
+        }
         bool hasBottle = recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => _liveOmega
             ? MatchesItemType(item, 0x0F0E, 0) : item.OriginalGraphic == 0x0F0E);
         string? missingIngredient = _liveOmega && recipe.Tool == MageCraftTool.HeatingStand
             ? MissingLiveIngredient(recipe, supplies) : null;
         if (tool == null || starter == null || !hasBottle || missingIngredient != null)
         {
-            if (LookInUnopenedBags(supplies))
+            if (LookInUnopenedBags(supplies, scroll))
                 return;
             Skip(tool == null ? $"Could not find {ToolName(recipe.Tool)}."
                 : missingIngredient != null ? $"Missing {missingIngredient}."
@@ -247,7 +281,7 @@ internal sealed class MageCraft(World world)
         return singular.Length > 0 && HasName(item, singular);
     }
 
-    private bool LookInUnopenedBags(Item[] supplies)
+    private bool LookInUnopenedBags(Item[] supplies, bool scroll)
     {
         if (_openingContainer != 0)
         {
@@ -265,7 +299,7 @@ internal sealed class MageCraft(World world)
 
         var bag = new[] { world.Player.Backpack }.Concat(supplies)
             .FirstOrDefault(item => item is { IsDestroyed: false, Opened: false } &&
-                (item == world.Player.Backpack || (_liveOmega ? IsLiveSupplyBag(item) : item.ItemData.IsContainer)) &&
+                (item == world.Player.Backpack || (_liveOmega ? IsLiveSupplyBag(item) : item.ItemData.IsContainer && (!scroll || !IsBook(item)))) &&
                 !item.IsCorpse && _scannedContainers.Add(item.Serial));
         if (bag == null)
             return false;
@@ -291,9 +325,28 @@ internal sealed class MageCraft(World world)
     private static bool IsBookName(string? name) =>
         name?.Contains("book", StringComparison.OrdinalIgnoreCase) == true;
 
-    private bool MatchesMenuChoice(string label) => _liveOmega
-        ? MageCraftMenu.MatchesLiveChoice(_recipe!, label)
-        : MageCraftMenu.MatchesChoice(_recipe!, label);
+    private static bool MatchesRecallCircle(string label)
+    {
+        string name = MageCraftRecipe.Normalize(label);
+        int circle = RecallCircleIndex + 1;
+        return name == MageCraftRecipe.Normalize(SpellsMagery.CircleNames[RecallCircleIndex]) ||
+            name == $"{circle} circle" || name == $"{circle}th circle" || name == $"{circle} level" || name == circle.ToString();
+    }
+
+    private bool MatchesMenuChoice(string label)
+    {
+        if (_recipe!.Tool == MageCraftTool.Spellbook)
+            return MageCraftRecipe.Normalize(label) == MageCraftRecipe.Normalize(SpellsMagery.GetSpell(RecallSpellId).Name)
+                || MageCraftMenu.MatchesChoice(_recipe, label);
+
+        return _liveOmega ? MageCraftMenu.MatchesLiveChoice(_recipe, label) : MageCraftMenu.MatchesChoice(_recipe, label);
+    }
+
+    private void AwaitSpellChoice()
+    {
+        AwaitResult();
+        _deadline = Time.Ticks + 5000;
+    }
 
     internal bool TryCursor(CursorTarget cursor, TargetType type)
     {
@@ -315,6 +368,11 @@ internal sealed class MageCraft(World world)
             _step = Step.Book;
             _deadline = Time.Ticks + 3500;
         }
+        else if (_recipe!.Tool == MageCraftTool.Spellbook)
+        {
+            _step = Step.Circle;
+            _deadline = Time.Ticks + 5000;
+        }
         else
             AwaitResult();
         world.TargetManager.Target(target);
@@ -323,9 +381,11 @@ internal sealed class MageCraft(World world)
 
     internal bool TryMenu(uint serial, ushort id, string title, int count, StackDataReader entries)
     {
-        if (!CanReply)
+        bool circle = _step == Step.Circle && _pendingMenu == null && Time.Ticks < _deadline;
+        if (!circle && !CanReply)
             return false;
-        bool expectedMenu = serial == _tool || serial == _starter || serial == _player || MageCraftMenu.IsCraftPrompt(title);
+        bool expectedMenu = serial == _tool || serial == _starter || serial == _player ||
+            (_recipe!.Tool != MageCraftTool.Spellbook && MageCraftMenu.IsCraftPrompt(title));
         bool liveMortar = _liveOmega && _recipe!.Tool == MageCraftTool.Mortar;
         if (!expectedMenu && !liveMortar)
             return false;
@@ -349,7 +409,7 @@ internal sealed class MageCraft(World world)
                     typeMatch = (index, graphic, hue);
             }
 
-            if (!(expectedMenu || matchingType) || !MatchesMenuChoice(label))
+            if (!(expectedMenu || matchingType) || !(circle ? MatchesRecallCircle(label) : MatchesMenuChoice(label)))
                 continue;
             if (selected != 0)
                 return false;
@@ -364,10 +424,15 @@ internal sealed class MageCraft(World world)
             return false;
         }
 
-        if (!gray && selectedGraphic != 0)
-            (_outputGraphic, _outputHue) = (selectedGraphic, selectedHue);
-        _repliedToMenu = true;
-        AwaitResult();
+        if (circle)
+            AwaitSpellChoice();
+        else
+        {
+            if (_recipe!.Tool != MageCraftTool.Spellbook && !gray && selectedGraphic != 0)
+                (_outputGraphic, _outputHue) = (selectedGraphic, selectedHue);
+            _repliedToMenu = true;
+            AwaitResult();
+        }
         if (gray)
             AsyncNetClient.Socket.Send_GrayMenuResponse(serial, id, (ushort)selected);
         else
@@ -379,7 +444,7 @@ internal sealed class MageCraft(World world)
 
     private void OnGump(Gump gump, string[] text)
     {
-        if (_step != Step.Result || _pendingMenu != null || _confirmedMenu || Time.Ticks >= _deadline ||
+        if (_step is not (Step.Circle or Step.Result) || _pendingMenu != null || _confirmedMenu || Time.Ticks >= _deadline ||
             gump.World != world || !gump.IsFromServer)
             return;
 
@@ -388,12 +453,28 @@ internal sealed class MageCraft(World world)
         if (!owned && (recipe.Tool == MageCraftTool.Spellbook || !text.Any(MageCraftMenu.IsCraftPrompt)))
             return;
 
+        if (_step == Step.Circle)
+        {
+            int? circle = MageCraftMenu.FindReply(gump, MatchesRecallCircle, activePageOnly: true);
+            int? page = circle == null ? MageCraftMenu.FindReply(gump, MatchesRecallCircle, pageSwitch: true, activePageOnly: true) : null;
+            if ((circle ?? page) is int choice)
+            {
+                _pendingMenu = gump;
+                _pendingButton = choice;
+                _pendingPage = page.HasValue;
+            }
+            return;
+        }
+
+        if (recipe.Tool == MageCraftTool.Spellbook && _repliedToMenu)
+            return;
+
         // A recipe may craft immediately or open a second dialog with a confirmation button.
         int? button = _repliedToMenu
             ? text.Any(recipe.Matches)
                 ? MageCraftMenu.FindReply(gump, label => MageCraftRecipe.Normalize(label) is "make now" or "craft")
                 : null
-            : MageCraftMenu.FindReply(gump, MatchesMenuChoice);
+            : MageCraftMenu.FindReply(gump, MatchesMenuChoice, activePageOnly: recipe.Tool == MageCraftTool.Spellbook);
         if (button is not int id)
         {
             if (!_repliedToMenu)
@@ -415,7 +496,7 @@ internal sealed class MageCraft(World world)
             if ((_outputGraphic != 0 && item.Graphic == _outputGraphic && item.Hue == _outputHue) ||
                 HasRecipeName(item, _recipe!))
                 produced += added;
-            else if (item.Graphic is >= 0x0F04 and <= 0x0F0D or 0x0EFC)
+            else if (_recipe!.Tool != MageCraftTool.Spellbook && item.Graphic is >= 0x0F04 and <= 0x0F0D or 0x0EFC)
             {
                 if (MageCraftRecipes.All.Any(recipe => recipe.Tool != MageCraftTool.Spellbook && HasRecipeName(item, recipe)))
                     _unexpectedOutput = true;

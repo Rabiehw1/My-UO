@@ -34,7 +34,7 @@ internal static class MageCraftRecipes
     // The listed material amounts are before the shard's mage specialization discounts.
     internal static readonly MageCraftRecipe[] All =
     [
-        new("Recall scroll", MageCraftTool.Spellbook, 60, "1 blank scroll; Recall in a Magery spellbook", 0x0EF3, "", "Recall"),
+        new("Recall scroll", MageCraftTool.Spellbook, 60, "1 blank scroll; Recall in a Magery spellbook", 0x0E34, "", "Recall"),
         Mortar("Lesser Heal", 14, 0x0F85, "1 Ginseng"),
         Mortar("Heal", 60, 0x0F85, "4 Ginseng"),
         Mortar("Greater Heal", 85, 0x0F85, "9 Ginseng"),
