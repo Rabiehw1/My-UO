@@ -52,6 +52,67 @@ public sealed class ItemIdLootColorsTests
         Assert.Equal(purple ? ItemIdLootColors.Purple : Color.White, result.Color);
     }
 
+    [Theory]
+    [InlineData("Dreams Tainted Fury")]
+    [InlineData("Nagash’s Staff of Sorcery")]
+    [InlineData("Plate Helm of Drakon")]
+    [InlineData("Halberd of Alchetraz")]
+    public void NamedGmItemsUseOrangeInChatAndGrid(string name)
+    {
+        var colors = new ItemIdLootColors();
+        var result = colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 0);
+
+        Assert.Equal(ItemIdLootColors.Orange, result!.Color);
+        Assert.Equal(ItemIdLootColors.Orange, colors.GetGridColor(name, null));
+        Assert.Null(colors.GetGridColor("Ordinary Axe of Terror", null));
+    }
+
+    [Fact]
+    public void GmWeaponStaysOrangeWhenItsSpellQualifiesForPurple()
+    {
+        var colors = new ItemIdLootColors();
+        const string name = "Dreams Tainted Fury";
+        var result = colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 0);
+        colors.Observe("Circle: 10", TextType.SYSTEM, true, 1);
+        colors.Observe("Chance: 90%", TextType.SYSTEM, true, 2);
+
+        Assert.Equal(ItemIdLootColors.Orange, result!.Color);
+        Assert.Equal(ItemIdLootColors.Orange, colors.GetGridColor(name, "Circle: 10\nChance: 90%"));
+    }
+
+    [Fact]
+    public void GridUsesTheSameRulesAndUpdatesWhenItemIdDetailsArrive()
+    {
+        var colors = new ItemIdLootColors();
+        const string name = "Massive Crescent Blade of Celestial Fury";
+
+        Assert.Null(colors.GetGridColor(name, null));
+        Assert.Equal(ItemIdLootColors.Gold, colors.GetGridColor("a King’s Shield", null));
+        Assert.Equal(ItemIdLootColors.Cyan, colors.GetGridColor("a Peerless Viking Sword of Devastation", null));
+        var result = colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 0);
+        Assert.Equal(Color.White, colors.GetGridColor(name, null));
+        colors.Observe("Circle: 8", TextType.SYSTEM, true, 1);
+        colors.Observe("Chance: 60", TextType.SYSTEM, true, 2);
+        Assert.Equal(result!.Color, colors.GetGridColor($"/c[yellow]a {name}", null));
+        Assert.Equal(Color.White, colors.GetGridColor(name, "Circle: 9\nChance: 22"));
+    }
+
+    [Fact]
+    public void GridDoesNotGuessBetweenConflictingSameNameResults()
+    {
+        var colors = new ItemIdLootColors();
+        const string name = "Massive Axe of Necro Fury";
+        colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 0);
+        colors.Observe("Circle: 8", TextType.SYSTEM, true, 1);
+        colors.Observe("Chance: 90", TextType.SYSTEM, true, 2);
+        colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 3);
+        colors.Observe("Circle: 8", TextType.SYSTEM, true, 4);
+        colors.Observe("Chance: 20", TextType.SYSTEM, true, 5);
+
+        Assert.Null(colors.GetGridColor(name, null));
+        Assert.Equal(ItemIdLootColors.Purple, colors.GetGridColor(name, "Circle: 8\nChance: 90%"));
+    }
+
     [Fact]
     public void DiscardsPendingDetailsOnTheNextItemOrWhenDisabled()
     {

@@ -19,6 +19,9 @@ public class GridItem : Control
     private bool _mousePressedWhenEntered;
     private readonly Item _container;
     private Item _item;
+    private Item _lootColorItem;
+    private Color? _lootColor;
+    private long _nextLootColorCheck;
     private readonly GridContainer _gridContainer;
     private readonly int _slot;
     private GridContainerPreview _preview;
@@ -1139,6 +1142,15 @@ public class GridItem : Control
         int itemCellHeight = _isListLayout ? GridContainer.LIST_ICON_SIZE : Height;
         Rectangle itemCellBounds = new(x, y, itemCellWidth, itemCellHeight);
 
+        if (!_isListLayout && _profile.ColorItemIdLoot && GetLootColor() is { } lootColor && lootColor != Color.White)
+        {
+            var border = new Rectangle(x + 2, y + 2, Width - 4, Height - 4);
+            var borderTexture = SolidColorTextureCache.GetTexture(lootColor);
+            var lootHue = new Vector3(1, 0, 1);
+            batcher.DrawRectangle(borderTexture, border.X, border.Y, border.Width, border.Height, lootHue);
+            batcher.DrawRectangle(borderTexture, border.X + 1, border.Y + 1, border.Width - 2, border.Height - 2, lootHue);
+        }
+
         if (_item.MatchesHighlightData && !_gridContainer.HighlightsDisabledForContainer)
         {
             Texture2D borderTexture = SolidColorTextureCache.GetTexture(_item.HighlightColor);
@@ -1247,6 +1259,19 @@ public class GridItem : Control
         _count?.Draw(batcher, x + _count.X, y + _count.Y);
 
         return true;
+    }
+
+    private Color? GetLootColor()
+    {
+        long now = Time.Ticks;
+        if (_lootColorItem != _item || now >= _nextLootColorCheck)
+        {
+            _lootColorItem = _item;
+            _lootColor = _world.MessageManager.GetItemIdGridColor(_item);
+            _nextLootColorCheck = now + 250;
+        }
+
+        return _lootColor;
     }
 
     public override void PreDraw()

@@ -311,6 +311,18 @@ namespace ClassicUO.Game.Managers
                 );
         }
 
+        internal Color? GetItemIdGridColor(Item item)
+        {
+            if (ProfileManager.CurrentProfile?.ColorItemIdLoot != true)
+                return null;
+
+            if (_world.OPL.TryGetNameAndData(item.Serial, out string name, out string data) &&
+                _itemIdLootColors.GetGridColor(name, data) is { } color)
+                return color;
+
+            return _itemIdLootColors.GetGridColor(item.OPLName ?? item.Name, null);
+        }
+
         internal static Color? GetItemIdDisplayColor(string text, ushort hue, TextType textType)
         {
             if (textType != TextType.SYSTEM || hue is 0 or ushort.MaxValue ||
