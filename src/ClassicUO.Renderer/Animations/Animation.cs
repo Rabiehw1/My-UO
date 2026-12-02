@@ -67,6 +67,11 @@ namespace ClassicUO.Renderer.Animations
                 _animationLoader.ReplaceUopGroup(animID, ref group);
             }
 
+            return PixelCheckResolved(animID, group, direction, uop, frame, x, y);
+        }
+
+        public bool PixelCheckResolved(ushort animID, byte group, byte direction, bool uop, int frame, int x, int y)
+        {
             uint packed32 = (uint)((group | (direction << 8) | ((uop ? 0x01 : 0x00) << 16)));
             uint packed32_2 = (uint)((animID | (frame << 16)));
             ulong packed = (packed32_2 | ((ulong)packed32 << 32));
@@ -161,6 +166,15 @@ namespace ClassicUO.Renderer.Animations
             bool isCorpse = false
         )
         {
+            return GetAnimationFrames(id, action, dir, out hue, out useUOP, out _, out _, isEquip, isCorpse);
+        }
+
+        public Span<SpriteInfo> GetAnimationFrames(
+            ushort id, byte action, byte dir, out ushort hue, out bool useUOP,
+            out ushort resolvedId, out byte resolvedAction, bool isEquip = false, bool isCorpse = false)
+        {
+            resolvedId = id;
+            resolvedAction = action;
             hue = 0;
             useUOP = false;
 
@@ -281,6 +295,9 @@ namespace ClassicUO.Renderer.Animations
             {
                 _animationLoader.ReplaceUopGroup(id, ref action);
             }
+
+            resolvedId = id;
+            resolvedAction = action;
 
             // When we are searching for an equipment item we must ignore any other animation which is not equipment
             AnimationGroupsType currentAnimType = GetAnimType(id);
