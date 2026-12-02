@@ -40,6 +40,9 @@ internal sealed class MageCraft(World world)
     private long _useStarterAt;
     private ushort _outputGraphic, _outputHue;
     private long _deadline, _nextAttempt, _nextResultCheck;
+    private bool _recoveringScrollMana;
+    private long _meditatingUntil;
+    private static readonly TrainerBusyRule MeditationMessages = TrainerCatalog.Find("meditation")!.Busy!;
     private bool _repliedToMenu, _confirmedMenu, _unexpectedOutput, _liveOmega;
     private bool IsLiveRefreshElixir => _liveOmega && _recipe?.Name == MageCraftRecipes.GrandMageRefreshElixir;
     private string? _lastIssue;
@@ -87,9 +90,12 @@ internal sealed class MageCraft(World world)
         _scannedContainers.Clear();
         _openingContainer = 0;
         _nextAttempt = 0;
+        _recoveringScrollMana = false;
+        _meditatingUntil = 0;
         _step = Step.Ready;
         Status = "Starting craft queue.";
         world.ServerGumpReceived += OnGump;
+        EventSink.RawMessageReceived += ObserveMeditation;
         return true;
     }
 
@@ -203,13 +209,6 @@ internal sealed class MageCraft(World world)
             Skip("Requires 60 Inscription.");
             return;
         }
-        if (scroll && world.Player.ManaMax > 0 && world.Player.Mana == 0)
-        {
-            Status = $"Waiting for mana to make {recipe.Name}.";
-            _nextAttempt = Time.Ticks + 2000;
-            return;
-        }
-
         uint bookSerial = scroll ? ShardSpellCaster.Instance.MageryBookSerial : 0;
         if (scroll && bookSerial == 0)
         {
@@ -287,6 +286,9 @@ internal sealed class MageCraft(World world)
             return;
         }
 
+        if (scroll && RecoverScrollMana())
+            return;
+
         _openingContainer = 0;
         _tool = tool.Serial;
         _starter = starter.Serial;
@@ -309,6 +311,37 @@ internal sealed class MageCraft(World world)
             GameActions.UseSkill(23);
         else
             GameActions.DoubleClick(world, _tool, ignoreQueue: true);
+    }
+
+    private bool RecoverScrollMana()
+    {
+        var player = world.Player;
+        bool meditating = player.IsBuffIconExists(BuffIconType.ActiveMeditation) || Time.Ticks < _meditatingUntil;
+        _recoveringScrollMana = player.Mana < player.ManaMax &&
+            InscriptionTrainer.NeedsRecovery(_recoveringScrollMana, player.Mana, player.ManaMax, meditating);
+        if (!_recoveringScrollMana)
+        {
+            _meditatingUntil = 0;
+            return false;
+        }
+
+        Status = $"Recovering mana for {_recipe!.Name} · {player.Mana}/{player.ManaMax}.";
+        _nextAttempt = Time.Ticks + (meditating ? 500 : 3000);
+        if (!meditating)
+            GameActions.UseSkill(46); // Meditation
+
+        return true;
+    }
+
+    private void ObserveMeditation(object? sender, MessageEventArgs message)
+    {
+        if (_recipe?.Tool != MageCraftTool.Spellbook || message.TextType != TextType.SYSTEM)
+            return;
+
+        if (message.Text.Contains(MeditationMessages.Start, StringComparison.OrdinalIgnoreCase))
+            _meditatingUntil = Time.Ticks + 5 * 60 * 1000;
+        else if (MeditationMessages.Ends.Any(end => message.Text.Contains(end, StringComparison.OrdinalIgnoreCase)))
+            _meditatingUntil = 0;
     }
 
     private bool HasPotionIngredient(Item item, MageCraftRecipe recipe) =>
@@ -718,6 +751,7 @@ internal sealed class MageCraft(World world)
     private void Finish(string status)
     {
         world.ServerGumpReceived -= OnGump;
+        EventSink.RawMessageReceived -= ObserveMeditation;
         _step = Step.Idle;
         _recipe = null;
         _orders.Clear();
