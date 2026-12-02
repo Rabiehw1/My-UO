@@ -24,6 +24,7 @@ namespace ClassicUO.Game.UI.Gumps
         private int _eyeCorspeOffset;
         private GumpPic _eyeGumpPic;
         private GumpPicContainer _gumpPicContainer;
+        private readonly bool _wasPlayerBag;
         private readonly bool showGridToggle = false;
         private HitBox _hitBox;
         private bool _isMinimized;
@@ -45,6 +46,7 @@ namespace ClassicUO.Game.UI.Gumps
                 return;
             }
 
+            _wasPlayerBag = world.ContainerManager.IsPlayerBag(item);
             Graphic = gumpid;
 
             // New Backpack gumps. Client Version 7.0.53.1
@@ -750,18 +752,21 @@ namespace ClassicUO.Game.UI.Gumps
 
         public override void Dispose()
         {
+            if (IsDisposed)
+                return;
+
             Item item = World.Items.Get(LocalSerial);
+
+            // The shard can detach or delete a bag before closing its window on death.
+            if (_wasPlayerBag || World.ContainerManager.IsPlayerBag(item) ||
+                (item != null && World.Player != null && ProfileManager.CurrentProfile?.OverrideContainerLocationSetting == 3))
+            {
+                UIManager.SavePosition(LocalSerial, Location);
+                RememberBackpackPosition();
+            }
 
             if (item != null)
             {
-                if (
-                    World.Player != null
-                    && ProfileManager.CurrentProfile?.OverrideContainerLocationSetting == 3
-                )
-                {
-                    UIManager.SavePosition(item, Location);
-                    RememberBackpackPosition();
-                }
 
                 for (LinkedObject i = item.Items; i != null; i = i.Next)
                 {

@@ -82,6 +82,10 @@ namespace ClassicUO.Game.Managers
             return new Point(x, y);
         }
 
+        internal bool IsPlayerBag(Item item) =>
+            item is { IsCorpse: false } && _world.Player?.Backpack is { } backpack &&
+            (item.Serial == backpack.Serial || item.BackpackOrRootContainer == backpack.Serial);
+
         public void CalculateContainerPosition(uint serial, ushort g)
         {
             Profile profile = ProfileManager.CurrentProfile;

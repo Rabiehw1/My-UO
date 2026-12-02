@@ -28,6 +28,7 @@ public partial class GridContainer : ResizableGump
         #endregion
 
         #region private static vars
+        private readonly bool _wasPlayerBag;
         private static int _lastX = 100, _lastY = 100;
         public static int GridItemSize => (int)Math.Round(50 * (ProfileManager.CurrentProfile.GridContainersScale / 100f));
         private const int DEFAULT_BORDER_WIDTH = 4;
@@ -255,6 +256,7 @@ public partial class GridContainer : ResizableGump
             if (useGridStyle != null)
                 UseOldContainerStyle = !useGridStyle;
 
+            _wasPlayerBag = world.ContainerManager.IsPlayerBag(Container);
             IsPlayerBackpack = LocalSerial == World.Player?.Backpack?.Serial;
 
             _gridContainerEntry = GridContainerSaveData.Instance.GetContainer(local);
@@ -270,7 +272,9 @@ public partial class GridContainer : ResizableGump
 
             Point lastPos = IsPlayerBackpack ? ProfileManager.CurrentProfile.BackpackGridPosition :
                 _isCorpse ? ContainerManager.GetCorpseWindowPosition(local) : _gridContainerEntry.GetPositionForState(loadMinimized);
-            if (!IsPlayerBackpack && (lastPos == Point.Zero || (lastPos.X == 100 && lastPos.Y == 100)))
+            bool hasSavedSize = _gridContainerEntry.Width > 0 && _gridContainerEntry.Height > 0;
+            if (!IsPlayerBackpack && !_isCorpse && !hasSavedSize &&
+                (lastPos == Point.Zero || (lastPos.X == 100 && lastPos.Y == 100)))
             {
                 lastPos.X = _lastX;
                 lastPos.Y = _lastY;
@@ -1211,6 +1215,9 @@ public partial class GridContainer : ResizableGump
 
         public override void Dispose()
         {
+            if (IsDisposed)
+                return;
+
             if (!_isCorpse)
             {
                 _lastX = X;
@@ -1246,7 +1253,8 @@ public partial class GridContainer : ResizableGump
                 }
             }
 
-            if (SlotManager != null && !_skipSave && SlotManager.ItemPositions.Count > 0 && !_isCorpse)
+            if (SlotManager != null && !_skipSave && !_isCorpse &&
+                (SlotManager.ItemPositions.Count > 0 || _wasPlayerBag || World.ContainerManager.IsPlayerBag(currentContainer)))
                 _gridContainerEntry.UpdateSaveDataEntry(this);
 
             // Dispose of the event handlers
