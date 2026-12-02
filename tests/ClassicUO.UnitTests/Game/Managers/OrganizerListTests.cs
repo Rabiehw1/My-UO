@@ -9,6 +9,43 @@ namespace ClassicUO.UnitTests.Game.Managers;
 public class OrganizerListTests
 {
     [Fact]
+    public void OrganizerKeepsLegacyFirstListAndPersistsAdditionalListsInOrder()
+    {
+        const string json = """
+            {"Name":"Restock","SourceContSerial":1073741825,"DestContSerial":1073741826,
+             "SharedItemListId":"00000000-0000-0000-0000-000000000001",
+             "AdditionalRoutes":[
+                {"SourceContSerial":1073741826,"DestContSerial":1073741827,
+                 "SharedItemListId":"00000000-0000-0000-0000-000000000002",
+                 "IgnoreItemListId":"00000000-0000-0000-0000-000000000003"},
+                {"DestContSerial":1073741828}
+             ]}
+            """;
+        var config = JsonSerializer.Deserialize(json, OrganizerAgentContext.Default.OrganizerConfig);
+        var exported = JsonSerializer.Serialize(config, OrganizerAgentContext.Default.OrganizerConfig);
+        var reloaded = JsonSerializer.Deserialize(exported, OrganizerAgentContext.Default.OrganizerConfig);
+
+        Assert.Collection(reloaded.Routes,
+            first => Assert.Equal(1073741825u, first.SourceContSerial),
+            second =>
+            {
+                Assert.Equal(1073741826u, second.SourceContSerial);
+                Assert.Equal(1073741827u, second.DestContSerial);
+                Assert.Equal(System.Guid.Parse("00000000-0000-0000-0000-000000000002"), second.SharedItemListId);
+                Assert.Equal(System.Guid.Parse("00000000-0000-0000-0000-000000000003"), second.IgnoreItemListId);
+            },
+            third =>
+            {
+                Assert.Equal(0u, third.SourceContSerial);
+                Assert.Equal(1073741828u, third.DestContSerial);
+            });
+
+        var copy = reloaded.AdditionalRoutes[0].Copy();
+        copy.DestContSerial = 42;
+        Assert.Equal(1073741827u, reloaded.AdditionalRoutes[0].DestContSerial);
+    }
+
+    [Fact]
     public void LegacyOrganizerExportCarriesAmountsAndDestinationsIntoSharedItems()
     {
         const string json = """

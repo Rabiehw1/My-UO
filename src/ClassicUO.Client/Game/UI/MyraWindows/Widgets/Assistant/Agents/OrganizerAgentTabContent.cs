@@ -44,7 +44,7 @@ public static class OrganizerAgentTabContent
                 return details;
             }
 
-            var run = Button("Run Selected", () => organizer.RunSelected(preset), primary: true);
+            var run = Button("Run Selected", () => interaction.RunInGame(() => organizer.RunSelected(preset)), primary: true);
             if (interaction.IsDesktop)
                 run.Enabled = preset.Enabled;
             actions.Widgets.Add(run);
@@ -71,27 +71,75 @@ public static class OrganizerAgentTabContent
                     organizer.Save();
                 }, "Enabled", "Enable this preset for Run Selected, organizer commands, and macros.")));
 
-            details.Widgets.Add(SharedItemListPicker.BuildGathering(interaction, preset.SharedItemListId, id =>
+            details.Widgets.Add(Button("Add List", () =>
             {
-                preset.SharedItemListId = id;
-                preset.LegacyItemConfigs = null;
-                organizer.Save();
-            }, (preset.IgnoreItemListId, id =>
-            {
-                preset.IgnoreItemListId = id;
-                organizer.Save();
-            })));
+                preset.AdditionalRoutes.Add(new OrganizerRoute());
+                SaveAndRefresh();
+            }));
 
-            var source = ContainerField(
-                TazLang.Get("organizer_source"), TazLang.Get("organizer_target_source"),
-                preset.SourceContSerial, serial => preset.SourceContSerial = serial);
-            var destination = ContainerField(
-                TazLang.Get("organizer_destination"), TazLang.Get("organizer_target_destination"),
-                preset.DestContSerial, serial => preset.DestContSerial = serial);
-            details.Widgets.Add(interaction.IsDesktop
-                ? DesktopAssistantTheme.Group(TazLang.Get("mog_buttoncontainers"), DesktopAssistantForm.Fields(source, destination))
-                : ItemListsTabContent.Section(interaction, TazLang.Get("mog_buttoncontainers"), source.Actions!, destination.Actions!));
+            var routes = preset.Routes.ToArray();
+            for (int i = 0; i < routes.Length; i++)
+            {
+                int routeIndex = i;
+                OrganizerRoute route = routes[i];
+                var rowActions = interaction.IsDesktop ? DesktopAssistantForm.Actions() : AgentPresetPanel.Actions();
+                var up = Button("Move Up", () => SwapRoutes(route, routes[routeIndex - 1]));
+                var down = Button("Move Down", () => SwapRoutes(route, routes[routeIndex + 1]));
+                var remove = Button("Remove List", () =>
+                {
+                    if (routeIndex == 0)
+                    {
+                        preset.SetRoute(routes[1]);
+                        preset.AdditionalRoutes.Remove(routes[1]);
+                    }
+                    else
+                        preset.AdditionalRoutes.Remove(route);
+                    SaveAndRefresh();
+                });
+                up.Enabled = i > 0;
+                down.Enabled = i + 1 < routes.Length;
+                remove.Enabled = routes.Length > 1;
+                rowActions.Widgets.Add(up);
+                rowActions.Widgets.Add(down);
+                rowActions.Widgets.Add(remove);
+
+                var lists = SharedItemListPicker.BuildGathering(interaction, route.SharedItemListId, id =>
+                {
+                    route.SharedItemListId = id;
+                    if (ReferenceEquals(route, preset))
+                        preset.LegacyItemConfigs = null;
+                    organizer.Save();
+                }, (route.IgnoreItemListId, id =>
+                {
+                    route.IgnoreItemListId = id;
+                    organizer.Save();
+                }), mainLabel: "Move list");
+                var source = ContainerField(
+                    TazLang.Get("organizer_source"), TazLang.Get("organizer_target_source"),
+                    route.SourceContSerial, serial => route.SourceContSerial = serial);
+                var destination = ContainerField(
+                    TazLang.Get("organizer_destination"), TazLang.Get("organizer_target_destination"),
+                    route.DestContSerial, serial => route.DestContSerial = serial);
+                Widget containers = interaction.IsDesktop
+                    ? DesktopAssistantForm.Fields(source, destination)
+                    : ItemListsTabContent.Section(interaction, TazLang.Get("mog_buttoncontainers"), source.Actions!, destination.Actions!);
+                details.Widgets.Add(ItemListsTabContent.Section(interaction, $"List {i + 1}", rowActions, lists, containers));
+            }
             return details;
+
+            void SaveAndRefresh()
+            {
+                organizer.Save();
+                refresh(preset);
+            }
+
+            void SwapRoutes(OrganizerRoute first, OrganizerRoute second)
+            {
+                var previous = first.Copy();
+                first.SetRoute(second);
+                second.SetRoute(previous);
+                SaveAndRefresh();
+            }
 
             DesktopAssistantForm.Field ContainerField(string label, string prompt, uint serial, Action<uint> set)
             {

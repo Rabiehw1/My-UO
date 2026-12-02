@@ -154,6 +154,7 @@ namespace ClassicUO.Game.Managers
                 DestContSerial = config.DestContSerial,
                 SharedItemListId = config.SharedItemListId,
                 IgnoreItemListId = config.IgnoreItemListId,
+                AdditionalRoutes = config.AdditionalRoutes.OfType<OrganizerRoute>().Select(route => route.Copy()).ToList(),
                 Enabled = false
             };
             OrganizerConfigs.Add(dupedConfig);
@@ -212,48 +213,7 @@ namespace ClassicUO.Game.Managers
             }
         }
 
-        public void RunOrganizer()
-        {
-            Item backpack = World.Instance.Player?.Backpack;
-            if (backpack == null)
-            {
-                GameActions.Print(World.Instance, "Cannot find player backpack.");
-                return;
-            }
-
-            int totalOrganized = 0;
-            foreach (OrganizerConfig config in OrganizerConfigs)
-            {
-                if (!config.Enabled) continue;
-
-                Item sourceCont = config.SourceContSerial != 0
-                    ? World.Instance.Items.Get(config.SourceContSerial)
-                    : backpack;
-
-                if (sourceCont == null)
-                {
-                    GameActions.Print(World.Instance, $"Cannot find source container for organizer '{config.Name}'.");
-                    continue;
-                }
-
-                Item destCont = config.DestContSerial != 0
-                    ? World.Instance.Items.Get(config.DestContSerial)
-                    : backpack;
-
-                if (destCont == null)
-                {
-                    GameActions.Print($"Cannot find destination container for organizer '{config.Name}'. Using backpack as default.");
-                    destCont = backpack;
-                }
-
-                totalOrganized += OrganizeItems(sourceCont, destCont, config);
-            }
-
-            if (totalOrganized == 0)
-            {
-                GameActions.Print(World.Instance, "No items were organized.", 33);
-            }
-        }
+        public void RunOrganizer() => RunBatch(OrganizerConfigs.Where(config => config.Enabled), fallbackToBackpack: true);
 
         public void RunOrganizer(string name, uint source = 0, uint dest = 0)
         {
@@ -281,9 +241,9 @@ namespace ClassicUO.Game.Managers
             RunSingleOrganizer(config);
         }
 
-        private int OrganizeItems(Item sourceCont, Item destCont, OrganizerConfig config)
+        private int OrganizeItems(Item sourceCont, Item destCont, OrganizerRoute route, string label)
         {
-            SharedItemList mainList = ItemListLibrary.Resolve(config.SharedItemListId);
+            SharedItemList mainList = ItemListLibrary.Resolve(route.SharedItemListId);
             if (mainList == null)
                 return 0;
 
@@ -294,7 +254,7 @@ namespace ClassicUO.Game.Managers
             var itemsToMoveByDestination = new Dictionary<uint, List<(Item Item, SharedItem Rule)>>();
 
             var sourceItems = (Item)sourceCont.Items;
-            SharedItemList ignoreList = ItemListLibrary.Resolve(config.IgnoreItemListId);
+            SharedItemList ignoreList = ItemListLibrary.Resolve(route.IgnoreItemListId);
 
             // First pass: identify items to move and group by destination
             for (Item item = sourceItems; item != null; item = (Item)item.Next)
@@ -357,7 +317,7 @@ namespace ClassicUO.Game.Managers
 
             if (totalItemsMoved > 0)
             {
-                GameActions.Print($"Organizing {totalItemsMoved} items from '{config.Name}'...", Constants.HUE_SUCCESS);
+                GameActions.Print($"Organizing {totalItemsMoved} items from '{label}'...", Constants.HUE_SUCCESS);
             }
 
             return totalItemsMoved;
@@ -412,46 +372,79 @@ namespace ClassicUO.Game.Managers
                 return;
             }
 
-            if (ItemListLibrary.Resolve(config.SharedItemListId) == null)
+            RunBatch([config], source, dest);
+        }
+
+        private void RunBatch(IEnumerable<OrganizerConfig> configs, uint source = 0, uint destination = 0,
+            bool fallbackToBackpack = false)
+        {
+            World world = World.Instance;
+            if (world.Player?.Backpack == null)
             {
-                GameActions.Print(World.Instance, $"Select a main list for organizer '{config.Name}'.", Constants.HUE_ERROR);
+                GameActions.Print(world, "Cannot find player backpack.");
                 return;
             }
 
-            Item backpack = World.Instance.Player?.Backpack;
-            if (backpack == null)
+            var routes = new Queue<(OrganizerRoute Route, string Label)>(configs.SelectMany(config =>
+                config.Routes.Select((route, index) => (route.Copy(),
+                    config.AdditionalRoutes.Count == 0 ? config.Name : $"{config.Name} · List {index + 1}"))));
+            int totalQueued = 0;
+            RunNext();
+
+            void RunNext()
             {
-                GameActions.Print(World.Instance, "Cannot find player backpack.");
-                return;
-            }
+                if (World.Instance != world || !world.InGame || world.Player?.Backpack is not { } backpack)
+                    return;
 
-            Item sourceCont = source != 0
-                ? World.Instance.Items.Get(source)
-                : config.SourceContSerial != 0
-                    ? World.Instance.Items.Get(config.SourceContSerial)
-                    : backpack;
+                while (routes.TryDequeue(out var entry))
+                {
+                    OrganizerRoute route = entry.Route;
+                    if (ItemListLibrary.Resolve(route.SharedItemListId) == null)
+                    {
+                        GameActions.Print(world, $"Select a move list for '{entry.Label}'.", Constants.HUE_ERROR);
+                        continue;
+                    }
 
-            if (sourceCont == null)
-            {
-                GameActions.Print($"Cannot find source container for organizer '{config.Name}'.");
-                return;
-            }
+                    uint sourceSerial = source != 0 ? source : route.SourceContSerial;
+                    uint destSerial = destination != 0 ? destination : route.DestContSerial;
 
-            Item destCont = dest != 0 ? World.Instance.Items.Get(dest) :
-                config.DestContSerial != 0
-                    ? World.Instance.Items.Get(config.DestContSerial)
-                    : backpack;
+                    Item sourceContainer = sourceSerial == 0 ? backpack : world.Items.Get(sourceSerial);
+                    if (sourceContainer is not { IsDestroyed: false })
+                    {
+                        GameActions.Print(world, $"Cannot find source container for '{entry.Label}'.", Constants.HUE_ERROR);
+                        continue;
+                    }
 
-            if (destCont == null)
-            {
-                GameActions.Print(World.Instance, $"Cannot find destination container for organizer '{config.Name}' (Serial: {config.DestContSerial:X})", Constants.HUE_ERROR);
-                return;
-            }
+                    Item destContainer = destSerial == 0 ? backpack : world.Items.Get(destSerial);
+                    if (destContainer is not { IsDestroyed: false })
+                    {
+                        if (!fallbackToBackpack)
+                        {
+                            GameActions.Print(world, $"Cannot find destination container for '{entry.Label}' (0x{destSerial:X8}).", Constants.HUE_ERROR);
+                            continue;
+                        }
 
-            int organized = OrganizeItems(sourceCont, destCont, config);
-            if (organized == 0)
-            {
-                GameActions.Print(World.Instance, $"No items were organized by '{config.Name}'.", Constants.HUE_ERROR);
+                        GameActions.Print($"Cannot find destination container for '{entry.Label}'. Using backpack as default.");
+                        destContainer = backpack;
+                    }
+
+                    int queued = OrganizeItems(sourceContainer, destContainer, route, entry.Label);
+                    totalQueued += queued;
+                    if (queued == 0)
+                        continue;
+
+                    // Move-priority callbacks wait for the previous pickup/drop to finish.
+                    // Scan the next source only after all moves from this route have run.
+                    if (routes.Count != 0)
+                        ObjectActionQueue.Instance.Enqueue(new ObjectActionQueueItem(RunNext)
+                        {
+                            TriggersGlobalCooldown = () => false
+                        }, ActionPriority.MoveItem);
+                    return;
+                }
+
+                if (totalQueued == 0)
+                    GameActions.Print(world, "No items were organized.", Constants.HUE_ERROR);
             }
         }
 
@@ -462,10 +455,20 @@ namespace ClassicUO.Game.Managers
             {
                 var export = JsonSerializer.SerializeToNode(config, OrganizerAgentContext.Default.OrganizerConfig)!.AsObject();
                 var listType = ItemListJsonContext.Default.SharedItemList;
-                if (ItemListLibrary.Resolve(config.SharedItemListId) is { } main)
-                    export["MainList"] = JsonSerializer.SerializeToNode(main, listType);
-                if (ItemListLibrary.Resolve(config.IgnoreItemListId) is { } ignore)
-                    export["IgnoreList"] = JsonSerializer.SerializeToNode(ignore, listType);
+                WriteLists(export, config);
+                if (export[nameof(OrganizerConfig.AdditionalRoutes)] is JsonArray routes)
+                    for (int i = 0; i < routes.Count; i++)
+                        if (routes[i] is JsonObject route)
+                            WriteLists(route, config.AdditionalRoutes[i]);
+
+                void WriteLists(JsonObject node, OrganizerRoute route)
+                {
+                    if (ItemListLibrary.Resolve(route.SharedItemListId) is { } main)
+                        node["MainList"] = JsonSerializer.SerializeToNode(main, listType);
+                    if (ItemListLibrary.Resolve(route.IgnoreItemListId) is { } ignore)
+                        node["IgnoreList"] = JsonSerializer.SerializeToNode(ignore, listType);
+                }
+
                 return export.ToJsonString();
             }
             catch (Exception e)
@@ -487,11 +490,13 @@ namespace ClassicUO.Game.Managers
                     return false;
 
                 var library = ItemListLibrary.Instance;
-                var lists = new[]
-                {
-                    ReadMissingList("MainList", importedConfig.SharedItemListId),
-                    ReadMissingList("IgnoreList", importedConfig.IgnoreItemListId)
-                }.OfType<SharedItemList>().DistinctBy(list => list.Id).ToArray();
+                var embedded = new List<SharedItemList>();
+                ReadLists(export, importedConfig);
+                if (export[nameof(OrganizerConfig.AdditionalRoutes)] is JsonArray routes)
+                    for (int i = 0; i < routes.Count; i++)
+                        if (routes[i] is JsonObject route)
+                            ReadLists(route, importedConfig.AdditionalRoutes[i]);
+                var lists = embedded.OfType<SharedItemList>().DistinctBy(list => list.Id).ToArray();
                 if (lists.Length > 0 && !TryAddLists(library, lists))
                     return false;
 
@@ -504,9 +509,15 @@ namespace ClassicUO.Game.Managers
                 GameActions.Print($"Imported organizer '{importedConfig.Name}'.", Constants.HUE_SUCCESS);
                 return true;
 
-                SharedItemList ReadMissingList(string key, Guid? id)
+                void ReadLists(JsonObject node, OrganizerRoute route)
                 {
-                    if (id is not Guid listId || library.Find(listId) != null || export[key] is not { } node)
+                    embedded.Add(ReadMissingList(node, "MainList", route.SharedItemListId));
+                    embedded.Add(ReadMissingList(node, "IgnoreList", route.IgnoreItemListId));
+                }
+
+                SharedItemList ReadMissingList(JsonObject owner, string key, Guid? id)
+                {
+                    if (id is not Guid listId || library.Find(listId) != null || owner[key] is not { } node)
                         return null;
 
                     var list = node.Deserialize(ItemListJsonContext.Default.SharedItemList);
@@ -682,18 +693,41 @@ namespace ClassicUO.Game.Managers
         }
     }
 
-    internal class OrganizerConfig
+    internal class OrganizerRoute
+    {
+        public uint SourceContSerial { get; set; }
+        public uint DestContSerial { get; set; }
+        public Guid? SharedItemListId { get; set; }
+        public Guid? IgnoreItemListId { get; set; }
+
+        internal void SetRoute(OrganizerRoute route)
+        {
+            SourceContSerial = route.SourceContSerial;
+            DestContSerial = route.DestContSerial;
+            SharedItemListId = route.SharedItemListId;
+            IgnoreItemListId = route.IgnoreItemListId;
+        }
+
+        internal OrganizerRoute Copy() => new()
+        {
+            SourceContSerial = SourceContSerial,
+            DestContSerial = DestContSerial,
+            SharedItemListId = SharedItemListId,
+            IgnoreItemListId = IgnoreItemListId
+        };
+    }
+
+    internal class OrganizerConfig : OrganizerRoute
     {
         public Guid Id { get; set; } = Guid.NewGuid();
         public string Name { get; set; } = "Organizer";
-        public uint SourceContSerial { get; set; }
-        public uint DestContSerial { get; set; }
         public bool Enabled { get; set; } = true;
         [JsonPropertyName("ItemConfigs")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public List<OrganizerItemConfig> LegacyItemConfigs { get; set; }
-        public Guid? SharedItemListId { get; set; }
-        public Guid? IgnoreItemListId { get; set; }
+        public List<OrganizerRoute> AdditionalRoutes { get; set => field = value ?? []; } = [];
+
+        internal IEnumerable<OrganizerRoute> Routes => new OrganizerRoute[] { this }.Concat(AdditionalRoutes.OfType<OrganizerRoute>());
 
         internal SharedItem[] BuildMigratedItems(SharedItemList main)
         {

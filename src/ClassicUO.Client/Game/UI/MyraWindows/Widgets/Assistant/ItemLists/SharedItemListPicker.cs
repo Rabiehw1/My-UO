@@ -15,11 +15,11 @@ namespace ClassicUO.Game.UI.MyraWindows.Widgets.Assistant.ItemLists;
 internal static class SharedItemListPicker
 {
     internal static Widget BuildGathering(AgentPageInteraction interaction, Guid? selectedId, Action<Guid?> select,
-        (Guid? Id, Action<Guid?> Select)? ignore = null)
+        (Guid? Id, Action<Guid?> Select)? ignore = null, string mainLabel = "Main list")
     {
         var library = ItemListLibrary.Instance;
         var layout = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalSpacing = 8, VerticalSpacing = 4 };
-        AddSelector("Main list", selectedId, select);
+        AddSelector(mainLabel, selectedId, select);
         if (ignore is { } exclusion)
             AddSelector("Ignore list", exclusion.Id, exclusion.Select);
 
