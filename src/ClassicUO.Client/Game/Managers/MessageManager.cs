@@ -316,6 +316,9 @@ namespace ClassicUO.Game.Managers
             if (ProfileManager.CurrentProfile?.ColorItemIdLoot != true)
                 return null;
 
+            if (ItemIdLootColors.GetKnownAppearanceColor(item.OriginalGraphic, item.OriginalHue ?? item.Hue) is { } appearanceColor)
+                return appearanceColor;
+
             if (_world.OPL.TryGetNameAndData(item.Serial, out string name, out string data) &&
                 _itemIdLootColors.GetGridColor(name, data) is { } color)
                 return color;

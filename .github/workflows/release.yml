@@ -37,14 +37,32 @@ jobs:
       version: ${{ steps.version.outputs.VERSION }}
       sha: ${{ steps.version.outputs.SHA }}
     steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
       - id: version
         name: Compute version
         shell: bash
         run: |
-          # year.monthday.run, e.g. 26.1124.12 - always increases, and each part fits an assembly version.
-          echo "VERSION=$(date -u +%y).$((10#$(date -u +%m%d))).${{ github.run_number }}" >> "$GITHUB_OUTPUT"
-          # Release exactly the commit Build-Test checked, not whatever main points at now.
-          echo "SHA=${{ github.event.workflow_run.head_sha || github.sha }}" >> "$GITHUB_OUTPUT"
+          # The commit that changes the base version gets that exact version.
+          # Subsequent main commits advance its patch number until the next version bump.
+          SHA="$(git rev-parse HEAD)"
+          BASE_VERSION="$(sed -n 's/.*<Version>\([0-9]*\.[0-9]*\.[0-9]*\)<\/Version>.*/\1/p' "$PROJECT_PATH")"
+          if [[ ! "$BASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a three-part <Version> in $PROJECT_PATH"
+            exit 1
+          fi
+          BASE_SHA="$(git log -1 --first-parent -G '<Version>' --format=%H "$SHA" -- "$PROJECT_PATH")"
+          if [ -z "$BASE_SHA" ]; then
+            echo "::error::Could not find the commit that sets $BASE_VERSION"
+            exit 1
+          fi
+          IFS=. read -r MAJOR MINOR PATCH <<< "$BASE_VERSION"
+          OFFSET="$(git rev-list --first-parent --count "$BASE_SHA..$SHA")"
+          echo "VERSION=$MAJOR.$MINOR.$((PATCH + OFFSET))" >> "$GITHUB_OUTPUT"
+          echo "SHA=$SHA" >> "$GITHUB_OUTPUT"
 
   build:
     needs: version
@@ -62,28 +80,13 @@ jobs:
           git config --global url."https://".insteadOf git://
           git submodule update --init --recursive
 
-      - name: Stamp version
-        shell: bash
-        run: |
-          PY="$(command -v python3 || command -v python)"
-          "$PY" - <<'PYEOF'
-          import os, re
-          path = os.environ["PROJECT_PATH"]
-          version = os.environ["VERSION"]
-          content = open(path).read()
-          for tag in ("AssemblyVersion", "FileVersion"):
-              content, count = re.subn(rf"<{tag}>.*?</{tag}>", f"<{tag}>{version}</{tag}>", content, count=1)
-              assert count == 1, f"{tag} not found in {path}"
-          open(path, "w").write(content)
-          PYEOF
-
       - name: Setup .NET 10
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10
 
       - name: Publish
-        run: dotnet publish ${{ env.PROJECT_PATH }} -c Release -r win-x64 -o ${{ env.OUTPUT_PATH }}
+        run: dotnet publish ${{ env.PROJECT_PATH }} -c Release -r win-x64 -o ${{ env.OUTPUT_PATH }} -p:Version=${{ env.VERSION }}
 
       - name: Write release marker
         shell: bash

@@ -25,6 +25,7 @@ namespace ClassicUO.Game.UI.Gumps
         private readonly bool _untimed;
         private readonly BraidedGoldResizeGrip _resizeGrip;
         internal bool IsEstimated { get; init; }
+        internal bool ShowEstimatedMinutes { get; set; }
 
         private GumpPic gumpPic;
 
@@ -213,13 +214,15 @@ namespace ClassicUO.Game.UI.Gumps
                 return base.Draw(batcher, x, y);
             }
 
-            if (remaing < TimeSpan.FromMinutes(60))
+            if (ShowEstimatedMinutes || remaing < TimeSpan.FromMinutes(60))
             {
                 int offset = 0;
                 if (gumpPic != null)
                     offset = gumpPic.Width;
                 foreground.Width = Math.Max(0, Math.Min(COOL_DOWN_WIDTH - offset, (int)((remaing.TotalSeconds / duration.TotalSeconds) * (COOL_DOWN_WIDTH - offset))));
-                timerText.Text = ((int)remaing.TotalSeconds).ToString();
+                timerText.Text = ShowEstimatedMinutes
+                    ? $"~{Math.Ceiling(remaing.TotalMinutes)}m"
+                    : ((int)remaing.TotalSeconds).ToString();
             }
 
             base.Draw(batcher, x, y);

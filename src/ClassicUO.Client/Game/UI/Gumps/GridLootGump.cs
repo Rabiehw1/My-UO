@@ -519,8 +519,10 @@ namespace ClassicUO.Game.UI.Gumps
 
                 hueVector = ShaderHueTranslator.GetHueVector(0);
 
+                Color? lootColor = item == null ? null : _gump.World.MessageManager.GetItemIdGridColor(item);
+                Color borderColor = lootColor is { } color && color != Color.White ? color : Color.Gray;
                 batcher.DrawRectangle(
-                    SolidColorTextureCache.GetTexture(Color.Gray),
+                    SolidColorTextureCache.GetTexture(borderColor),
                     x,
                     y + 15,
                     Width,

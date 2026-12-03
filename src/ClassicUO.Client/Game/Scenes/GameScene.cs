@@ -113,6 +113,7 @@ namespace ClassicUO.Game.Scenes
         private readonly World _world;
         internal WeaponSwitchManager WeaponSwitch { get; } = new();
         internal PotionUseTrace PotionTrace { get; } = new();
+        private readonly PowerhourTimer _powerhourTimer;
         internal ConsumableCooldownMonitor ConsumableCooldowns { get; } = new();
 
         internal void SwitchWeapon() => WeaponSwitch.Start(_world);
@@ -120,6 +121,7 @@ namespace ClassicUO.Game.Scenes
         public GameScene(World world)
         {
             _world = world;
+            _powerhourTimer = new PowerhourTimer(world);
             _autoUnequipActionManager = new AutoUnequipActionManager(_world);
 
             SDL.SDL_SetWindowMinimumSize(Client.Game.Window.Handle, 640, 480);
@@ -246,6 +248,7 @@ namespace ClassicUO.Game.Scenes
 
             AsyncNetClient.Socket.Disconnected += SocketOnDisconnected;
             EventSink.MessageReceived += ChatOnMessageReceived;
+            EventSink.RawMessageReceived += _powerhourTimer.OnMessage;
             EventSink.OnItemCreatedInternal += PotionTrace.OnItemCreated;
             EventSink.OnItemCreatedInternal += ConsumableCooldowns.OnItemChanged;
             EventSink.OnItemUpdatedInternal += ConsumableCooldowns.OnItemChanged;
@@ -417,6 +420,8 @@ namespace ClassicUO.Game.Scenes
             EventSink.OnItemCreatedInternal -= ConsumableCooldowns.OnItemChanged;
             EventSink.OnItemUpdatedInternal -= ConsumableCooldowns.OnItemChanged;
             ConsumableCooldowns.Reset();
+            EventSink.RawMessageReceived -= _powerhourTimer.OnMessage;
+            _powerhourTimer.Reset();
             DetachedWorldMapWindow.Close(restoreMap: false);
             _world.MapSightings.Flush();
 

@@ -57,22 +57,47 @@ public sealed class ItemIdLootColorsTests
     [InlineData("Nagash’s Staff of Sorcery")]
     [InlineData("Plate Helm of Drakon")]
     [InlineData("Halberd of Alchetraz")]
+    [InlineData("The Heartwood")]
     public void NamedGmItemsUseOrangeInChatAndGrid(string name)
     {
         var colors = new ItemIdLootColors();
-        var result = colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 0);
+        var result = colors.Observe($"It appears to be {name},", TextType.SYSTEM, true, 0);
 
         Assert.Equal(ItemIdLootColors.Orange, result!.Color);
         Assert.Equal(ItemIdLootColors.Orange, colors.GetGridColor(name, null));
         Assert.Null(colors.GetGridColor("Ordinary Axe of Terror", null));
     }
 
+    [Theory]
+    [InlineData(0x27A8, 0x050C, true)]
+    [InlineData(0x27A8, 0x0000, false)]
+    [InlineData(0x27A9, 0x050C, false)]
+    public void HeartwoodAppearanceRequiresBothGraphicAndHue(ushort graphic, ushort hue, bool expected)
+    {
+        Assert.Equal(expected ? ItemIdLootColors.Orange : (Color?)null,
+            ItemIdLootColors.GetKnownAppearanceColor(graphic, hue));
+    }
+
+    [Theory]
+    [InlineData(0x3D3D)]
+    [InlineData(0x3D3E)]
+    public void ChristmasPresentsUseGoldByNameAndAppearance(ushort graphic)
+    {
+        var colors = new ItemIdLootColors();
+        var result = colors.Observe("It appears to be a Christmas Present.", TextType.SYSTEM, true, 0);
+
+        Assert.Equal(ItemIdLootColors.Gold, result!.Color);
+        Assert.Equal(ItemIdLootColors.Gold, colors.GetGridColor("Christmas Present", null));
+        Assert.Equal(ItemIdLootColors.Gold, ItemIdLootColors.GetKnownAppearanceColor(graphic, 0));
+        Assert.Null(ItemIdLootColors.GetKnownAppearanceColor(graphic, 1));
+    }
+
     [Fact]
     public void GmWeaponStaysOrangeWhenItsSpellQualifiesForPurple()
     {
         var colors = new ItemIdLootColors();
-        const string name = "Dreams Tainted Fury";
-        var result = colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 0);
+        const string name = "The Heartwood";
+        var result = colors.Observe($"It appears to be {name},", TextType.SYSTEM, true, 0);
         colors.Observe("Circle: 10", TextType.SYSTEM, true, 1);
         colors.Observe("Chance: 90%", TextType.SYSTEM, true, 2);
 
@@ -89,7 +114,7 @@ public sealed class ItemIdLootColorsTests
         Assert.Null(colors.GetGridColor(name, null));
         Assert.Equal(ItemIdLootColors.Gold, colors.GetGridColor("a King’s Shield", null));
         Assert.Equal(ItemIdLootColors.Cyan, colors.GetGridColor("a Peerless Viking Sword of Devastation", null));
-        var result = colors.Observe($"It appears to be a {name},", TextType.SYSTEM, true, 0);
+        var result = colors.Observe($"It appears to be {name},", TextType.SYSTEM, true, 0);
         Assert.Equal(Color.White, colors.GetGridColor(name, null));
         colors.Observe("Circle: 8", TextType.SYSTEM, true, 1);
         colors.Observe("Chance: 60", TextType.SYSTEM, true, 2);

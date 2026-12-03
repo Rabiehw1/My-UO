@@ -100,6 +100,7 @@ internal sealed class ItemIdLootColors
         "Deadly Sure Strike Shurikens",
         "Fishing Rod of Sacrifice",
         "Halberd of Alchetraz",
+        "The Heartwood",
     };
 
     internal static readonly Color Orange = new(255, 141, 63);
@@ -176,6 +177,13 @@ internal sealed class ItemIdLootColors
         return null;
     }
 
+    internal static Color? GetKnownAppearanceColor(ushort graphic, ushort hue) => (graphic, hue) switch
+    {
+        (0x27A8, 0x050C) => Orange, // The Heartwood
+        (0x3D3D or 0x3D3E, 0x0000) => Gold, // Christmas Present
+        _ => null
+    };
+
     internal Color? GetGridColor(string? name, string? properties)
     {
         string key = NormalizeName(name);
@@ -211,6 +219,8 @@ internal sealed class ItemIdLootColors
     {
         if (GmItems.Contains(name))
             return Orange;
+        if (name.Equals("Christmas Present", StringComparison.OrdinalIgnoreCase))
+            return Gold;
         if (LowRank.IsMatch(name))
             return Color.White;
 
