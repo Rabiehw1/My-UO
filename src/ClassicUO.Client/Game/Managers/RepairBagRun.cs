@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
+using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers.Trainer;
 using ClassicUO.Network.PacketHandlers.Helpers;
@@ -17,16 +18,17 @@ internal sealed class RepairBagRun(World world)
 
     // Base art names avoid routing an enchanted name containing an unrelated material or weapon word.
     private static readonly Regex Unsupported = new(
-        @"\b(?:bow|crossbow|longbow|shortbow|leather|studded|bone)\b",
+        @"\b(?:bow|crossbow|longbow|shortbow|leather|bone)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-    private static readonly Regex Staff = new(
-        @"\b(?:staff|stave|quarterstaff|shepherd['’]?s?\s+crook|crook)\b",
+    private static readonly Regex Carpentry = new(
+        @"\b(?:staff|stave|quarterstaff|club|shepherd['’]?s?\s+crook|crook)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Smithing = new(
-        @"\b(?:plate\s*mail|platemail|plate|breastplate|ring\s*mail|chain\s*mail|bascinet|close helm|helmet|norse helm|sword|katana|kryss|cutlass|scimitar|axe|halberd|bardiche|spear|dagger|mace|maul|war hammer|war fork|metal shield|heater shield|buckler)\b",
+        @"\b(?:plate\s*mail|platemail|plate|breastplate|ring\s*mail|chain\s*mail|bascinet|close helm|helmet|norse helm|sword|katana|kryss|cutlass|scimitar|axe|halberd|bardiche|spear|dagger|mace|maul|war hammer|war fork|pitch\s*fork|dragon\s+(?:armor|armour|chest|helm|arms|legs|gloves|leggings|sleeves|gorget)|metal shield|heater shield|buckler)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Studded = new(@"\bstudded\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Cloth = new(
-        @"\b(?:cloth|robe|shirt|pants|kilt|skirt|dress|tunic|cloak|doublet|sash|surcoat|jester suit|apron|bandana|cap|hat)\b",
+        @"\b(?:cloth|robe|shirt|pants|kilt|skirt|dress|tunic|cloak|doublet|sash|surcoat|jester suit|apron|bandana|cap|skullcap|bonnet|tricorne|hat)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly Queue<Order> _queue = new();
@@ -41,11 +43,18 @@ internal sealed class RepairBagRun(World world)
     internal bool Running => _step != Step.Idle;
     internal string Status { get; private set; } = "";
 
-    internal static Method Classify(string? name)
+    internal static Method Classify(string? name, ushort graphic = 0)
     {
-        if (string.IsNullOrWhiteSpace(name) || Unsupported.IsMatch(name))
+        // The dragon armor variants share these base graphics even when the tile label is generic.
+        if (graphic is >= 0x2641 and <= 0x2648 or 0x2657 or 0x2658)
+            return Method.Blacksmithing;
+        if (string.IsNullOrWhiteSpace(name))
             return Method.Unknown;
-        if (Staff.IsMatch(name))
+        if (Studded.IsMatch(name))
+            return Method.Tailoring;
+        if (Unsupported.IsMatch(name))
+            return Method.Unknown;
+        if (Carpentry.IsMatch(name))
             return Method.Carpentry;
         if (Smithing.IsMatch(name))
             return Method.Blacksmithing;
@@ -81,33 +90,64 @@ internal sealed class RepairBagRun(World world)
     {
         Method.Blacksmithing => "blacksmith hammer",
         Method.Tailoring => "sewing kit",
-        Method.Carpentry => "dovetail saw",
+        Method.Carpentry => "carpentry tool",
         _ => "repair tool"
     };
 
     internal bool SelectTool(Method method, Item item)
     {
-        if (world.Player?.Backpack is not { } pack || !MatchesSupply(item, method, tool: true) ||
-            !IsInside(world, item, pack.Serial))
+        if (!MatchesSupply(item, method, tool: true) || !ToolInReach(item))
             return false;
 
         _selectedTools[method] = item.Serial;
         return true;
     }
 
+    internal bool HasSelectedTool(Method method) =>
+        _selectedTools.ContainsKey(method) && FindSupply(method, tool: true) != null;
+
     internal void UseAutomaticTools() => _selectedTools.Clear();
+
+    private bool ToolInReach(Item item)
+    {
+        if (world.Player is not { } player)
+            return false;
+
+        for (int depth = 0; depth < 32 && !item.IsDestroyed; depth++)
+        {
+            if (item.Container == player.Serial)
+                return item.Layer != Layer.Bank;
+
+            if (item.OnGround)
+                return item.Distance <= 2 && Math.Abs(item.Z - player.Z) <= 16 && item.HasLineOfSightFrom(player);
+
+            if (world.Items.Get(item.Container) is not { } parent ||
+                (parent.OnGround && !parent.Opened))
+                return false;
+
+            item = parent;
+        }
+
+        return false;
+    }
 
     private Item? FindSupply(Method method, bool tool)
     {
         if (world.Player?.Backpack is not { } pack)
             return null;
 
-        if (tool && _selectedTools.TryGetValue(method, out uint serial))
-            return world.Items.Get(serial) is { } chosen && MatchesSupply(chosen, method, tool) &&
-                IsInside(world, chosen, pack.Serial) ? chosen : null;
+        if (!tool)
+            return world.Items.Values.FirstOrDefault(item => MatchesSupply(item, method, tool: false) &&
+                IsInside(world, item, pack.Serial));
 
-        return world.Items.Values.FirstOrDefault(item => MatchesSupply(item, method, tool) &&
-            IsInside(world, item, pack.Serial));
+        if (_selectedTools.TryGetValue(method, out uint serial))
+            return world.Items.Get(serial) is { } chosen && MatchesSupply(chosen, method, tool: true) &&
+                ToolInReach(chosen) ? chosen : null;
+
+        return world.Items.Values.FirstOrDefault(item => MatchesSupply(item, method, tool: true) &&
+                   IsInside(world, item, pack.Serial))
+               ?? world.Items.Values.FirstOrDefault(item => MatchesSupply(item, method, tool: true) &&
+                   ToolInReach(item));
     }
 
     private bool HasNearbyAnvil()
@@ -184,7 +224,7 @@ internal sealed class RepairBagRun(World world)
                         ReturnItem("A targeting cursor was already active.", now);
                     else if (_order.Method == Method.Blacksmithing && !HasNearbyAnvil())
                         ReturnItem("Stand next to an anvil for blacksmith repairs.", now);
-                    else if (FindSupply(_order.Method, tool: true)?.Serial != _tool)
+                    else if (world.Items.Get(_tool) is not { } tool || !MatchesSupply(tool, _order.Method, tool: true) || !ToolInReach(tool))
                         ReturnItem("The repair tool is no longer available.", now);
                     else
                     {
