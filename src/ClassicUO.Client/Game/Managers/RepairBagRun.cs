@@ -12,24 +12,32 @@ namespace ClassicUO.Game.Managers;
 
 internal sealed class RepairBagRun(World world)
 {
-    internal enum Method { Unknown, Blacksmithing, Tailoring, Carpentry }
+    internal enum Method { Blacksmithing, Tailoring, Carpentry, MendingOil }
     private enum Step { Idle, Next, InBackpack, GearTarget, MaterialTarget, Result, ReturnGear, Returned }
-    private const int MoveSettleMs = 850;
-    private const int TargetSettleMs = 1250;
-    private const int RepairSettleMs = 1000;
     private const int StepTimeoutMs = 15000;
+    private const int PropertyRefreshMs = 500;
+    private const ushort MendingOilGraphic = 0x3408;
 
     internal readonly record struct Order(uint Serial, uint Container, int X, int Y, Method Method);
 
+    private static readonly Regex RequiresMendingOil = new(
+        @"\b(?:paladin\s+sword|bane\s+of\s+the\s+undead|pitch\s*fork)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex RepairRejected = new(
+        @"\b(?:you\s+(?:cannot|can\s+not|can['’]t|are unable to|(?:have\s+)?fail(?:ed)? to)\s+repair|(?:cannot|can\s+not|can['’]t|may not)\s+be\s+repaired|this item is not repairable)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     // Base art names avoid routing an enchanted name containing an unrelated material or weapon word.
-    private static readonly Regex Unsupported = new(
+    private static readonly Regex OilRepairBaseArt = new(
         @"\b(?:bow|crossbow|longbow|shortbow|leather|bone)\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    private static readonly Regex Jewelry = new(
+        @"\b(?:rings?(?!\s*mail)|bracelets?|earrings?|necklaces?|amulets?|chokers?|pendants?)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Carpentry = new(
         @"\b(?:staff|stave|quarterstaff|club|shepherd['’]?s?\s+crook|crook)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Smithing = new(
-        @"\b(?:plate\s*mail|platemail|plate|breastplate|ring\s*mail|chain\s*mail|bascinet|close helm|helmet|norse helm|sword|katana|kryss|cutlass|scimitar|axe|halberd|bardiche|spear|dagger|mace|maul|war hammer|war fork|pitch\s*fork|dragon\s+(?:armor|armour|chest|helm|arms|legs|gloves|leggings|sleeves|gorget)|metal shield|heater shield|buckler)\b",
+        @"\b(?:plate\s*mail|platemail|plate|breastplate|ring\s*mail|chain\s*mail|bascinet|close helm|helmet|norse helm|sword|katana|kryss|cutlass|scimitar|axe|halberd|bardiche|spear|dagger|mace|maul|war hammer|war fork|dragon\s+(?:armor|armour|chest|helm|arms|legs|gloves|leggings|sleeves|gorget)|metal shield|heater shield|buckler)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Studded = new(@"\bstudded\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static readonly Regex Cloth = new(
@@ -40,32 +48,41 @@ internal sealed class RepairBagRun(World world)
     private readonly Dictionary<Method, uint> _selectedTools = new();
     private Order _order;
     private Step _step;
-    private uint _root, _tool;
-    private long _deadline, _nextPropertyRequest, _notBefore;
+    private uint _root;
+    private long _deadline, _nextPropertyRequest;
     private uint? _repairCursor;
-    private int _total, _repaired;
-    private string? _failure;
+    private int _total, _repaired, _unconfirmedReturns;
+    private string? _failure, _rejection;
+    private readonly Dictionary<uint, string> _itemFailures = new();
 
     internal bool Running => _step != Step.Idle;
     internal string Status { get; private set; } = "";
 
-    internal static Method Classify(string? name, ushort graphic = 0)
+    internal static Method Classify(string? name, ushort graphic = 0, string? displayName = null)
     {
+        if (graphic is 0x0E87 or 0x0E88 or 0x26CE or 0x26CF || RequiresMendingOil.IsMatch(displayName ?? "") || RequiresMendingOil.IsMatch(name ?? ""))
+            return Method.MendingOil;
+
         // The dragon armor variants share these base graphics even when the tile label is generic.
         if (graphic is >= 0x2641 and <= 0x2648 or 0x2657 or 0x2658)
             return Method.Blacksmithing;
         if (string.IsNullOrWhiteSpace(name))
-            return Method.Unknown;
+            return Method.MendingOil;
         if (Studded.IsMatch(name))
             return Method.Tailoring;
-        if (Unsupported.IsMatch(name))
-            return Method.Unknown;
+        if (OilRepairBaseArt.IsMatch(name))
+            return Method.MendingOil;
         if (Carpentry.IsMatch(name))
             return Method.Carpentry;
         if (Smithing.IsMatch(name))
             return Method.Blacksmithing;
-        return Cloth.IsMatch(name) ? Method.Tailoring : Method.Unknown;
+        return Cloth.IsMatch(name) ? Method.Tailoring : Method.MendingOil;
     }
+
+    internal static bool IsJewelry(string? tileName, Layer layer) =>
+        layer is Layer.Ring or Layer.Bracelet or Layer.Earrings || Jewelry.IsMatch(tileName ?? "");
+
+    internal static bool NeedsMaterialTarget(Method method) => method != Method.MendingOil;
 
     internal static bool IsInside(World world, Item item, uint container)
     {
@@ -81,14 +98,15 @@ internal sealed class RepairBagRun(World world)
         return false;
     }
 
-    private static bool MatchesSupply(Item item, Method method, bool tool) => (method, tool) switch
+    internal static bool MatchesSupply(ushort graphic, Method method, bool tool) => (method, tool) switch
     {
-        (Method.Blacksmithing, true) => BlacksmithTrainer.IsHammer(item.OriginalGraphic),
-        (Method.Blacksmithing, false) => item.OriginalGraphic is >= 0x1BEF and <= 0x1BF5,
-        (Method.Tailoring, true) => item.OriginalGraphic == 0x0F9D,
-        (Method.Tailoring, false) => item.OriginalGraphic is 0x1067 or 0x1068 or 0x1078 or 0x1079,
-        (Method.Carpentry, true) => item.OriginalGraphic is 0x1028 or 0x1029,
-        (Method.Carpentry, false) => item.OriginalGraphic is >= 0x1BDD and <= 0x1BE2,
+        (Method.Blacksmithing, true) => BlacksmithTrainer.IsHammer(graphic),
+        (Method.Blacksmithing, false) => graphic is >= 0x1BEF and <= 0x1BF5,
+        (Method.Tailoring, true) => graphic == 0x0F9D,
+        (Method.Tailoring, false) => graphic is 0x1067 or 0x1068 or 0x1078 or 0x1079,
+        (Method.Carpentry, true) => graphic is 0x1028 or 0x1029,
+        (Method.Carpentry, false) => graphic is >= 0x1BDD and <= 0x1BE2,
+        (Method.MendingOil, true) => graphic == MendingOilGraphic,
         _ => false
     };
 
@@ -97,12 +115,13 @@ internal sealed class RepairBagRun(World world)
         Method.Blacksmithing => "blacksmith hammer",
         Method.Tailoring => "sewing kit",
         Method.Carpentry => "carpentry tool",
+        Method.MendingOil => "mending oil",
         _ => "repair tool"
     };
 
     internal bool SelectTool(Method method, Item item)
     {
-        if (!MatchesSupply(item, method, tool: true) || !ToolInReach(item))
+        if (!MatchesSupply(item.OriginalGraphic, method, tool: true) || !ToolInReach(item))
             return false;
 
         _selectedTools[method] = item.Serial;
@@ -142,17 +161,21 @@ internal sealed class RepairBagRun(World world)
         if (world.Player?.Backpack is not { } pack)
             return null;
 
+        if (method == Method.MendingOil)
+            return tool ? world.Items.Values.FirstOrDefault(item => item is { IsDestroyed: false } &&
+                item.Container == pack.Serial && MatchesSupply(item.OriginalGraphic, method, tool: true)) : null;
+
         if (!tool)
-            return world.Items.Values.FirstOrDefault(item => MatchesSupply(item, method, tool: false) &&
+            return world.Items.Values.FirstOrDefault(item => MatchesSupply(item.OriginalGraphic, method, tool: false) &&
                 IsInside(world, item, pack.Serial));
 
         if (_selectedTools.TryGetValue(method, out uint serial))
-            return world.Items.Get(serial) is { } chosen && MatchesSupply(chosen, method, tool: true) &&
+            return world.Items.Get(serial) is { } chosen && MatchesSupply(chosen.OriginalGraphic, method, tool: true) &&
                 ToolInReach(chosen) ? chosen : null;
 
-        return world.Items.Values.FirstOrDefault(item => MatchesSupply(item, method, tool: true) &&
+        return world.Items.Values.FirstOrDefault(item => MatchesSupply(item.OriginalGraphic, method, tool: true) &&
                    IsInside(world, item, pack.Serial))
-               ?? world.Items.Values.FirstOrDefault(item => MatchesSupply(item, method, tool: true) &&
+               ?? world.Items.Values.FirstOrDefault(item => MatchesSupply(item.OriginalGraphic, method, tool: true) &&
                    ToolInReach(item));
     }
 
@@ -178,8 +201,9 @@ internal sealed class RepairBagRun(World world)
         if (method == Method.Blacksmithing && !HasNearbyAnvil())
             yield return "nearby anvil";
         if (FindSupply(method, tool: true) == null)
-            yield return _selectedTools.ContainsKey(method) ? $"selected {ToolName(method)}" : ToolName(method);
-        if (FindSupply(method, tool: false) == null)
+            yield return method == Method.MendingOil ? "mending oil in the main backpack"
+                : _selectedTools.ContainsKey(method) ? $"selected {ToolName(method)}" : ToolName(method);
+        if (NeedsMaterialTarget(method) && FindSupply(method, tool: false) == null)
             yield return method switch
             {
                 Method.Blacksmithing => "ingots",
@@ -201,11 +225,30 @@ internal sealed class RepairBagRun(World world)
         foreach (Order order in orders)
             _queue.Enqueue(order);
         _total = _queue.Count;
-        _repaired = 0;
-        _failure = null;
+        _repaired = _unconfirmedReturns = 0;
+        _itemFailures.Clear();
+        EventSink.RawMessageReceived += OnMessage;
         Status = $"Repairing {_total} item(s)…";
         WaitFor(Step.Next, Environment.TickCount64);
         return true;
+    }
+
+    internal string? GetItemFailure(uint serial) => _itemFailures.GetValueOrDefault(serial);
+
+    private static bool CanUseOrMove()
+    {
+        var hold = Client.Game.UO.GameCursor.ItemHold;
+        return !GlobalActionCooldown.IsOnCooldown && !ObjectActionQueue.Instance.HasPendingMove &&
+            !hold.Enabled && !hold.Dropped;
+    }
+
+    internal static bool IsRepairRejection(string? text) => text != null && RepairRejected.IsMatch(text);
+
+    private void OnMessage(object? sender, MessageEventArgs args)
+    {
+        if (_step is Step.GearTarget or Step.MaterialTarget or Step.Result &&
+            args.TextType == TextType.SYSTEM && IsRepairRejection(args.Text))
+            _rejection = args.Text;
     }
 
     internal void Update()
@@ -217,45 +260,55 @@ internal sealed class RepairBagRun(World world)
             return;
         }
 
+        if (_rejection is { } rejection)
+        {
+            ReturnItem(rejection, now);
+            return;
+        }
+
         Item? item = world.Items.Get(_order.Serial);
         switch (_step)
         {
             case Step.Next:
-                if (now >= _notBefore)
+                if (_queue.Count == 0)
+                    Finish(null);
+                else if (CanUseOrMove() && !TrainerSkillUser.CursorBusy(world))
                     BeginNext(pack, now);
+                else if (now >= _deadline)
+                    Finish("An item move or target cursor did not clear.");
                 break;
             case Step.InBackpack:
-                if (item?.Container == pack.Serial && now >= _notBefore)
+                if (item?.Container == pack.Serial && CanUseOrMove() && !TrainerSkillUser.CursorBusy(world))
                 {
-                    if (TrainerSkillUser.CursorBusy(world))
-                        ReturnItem("A targeting cursor was already active.", now);
-                    else if (_order.Method == Method.Blacksmithing && !HasNearbyAnvil())
+                    if (_order.Method == Method.Blacksmithing && !HasNearbyAnvil())
                         ReturnItem("Stand next to an anvil for blacksmith repairs.", now);
-                    else if (world.Items.Get(_tool) is not { } tool || !MatchesSupply(tool, _order.Method, tool: true) || !ToolInReach(tool))
-                        ReturnItem("The repair tool is no longer available.", now);
+                    else if (FindSupply(_order.Method, tool: true) is not { } tool)
+                        ReturnItem($"The {ToolName(_order.Method)} is no longer available.", now);
                     else
                     {
-                        WaitFor(Step.GearTarget, now, TargetSettleMs);
-                        GameActions.DoubleClick(world, _tool, ignoreQueue: true);
+                        WaitFor(Step.GearTarget, now);
+                        GlobalActionCooldown.BeginCooldown();
+                        GameActions.DoubleClick(world, tool.Serial, ignoreQueue: true);
                     }
                 }
                 else if (now >= _deadline)
-                    Finish("Could not move the item into your backpack.");
+                {
+                    const string reason = "Could not prepare the gear in your backpack.";
+                    if (item?.Container == pack.Serial)
+                        ReturnItem(reason, now);
+                    else
+                        Skip(reason, now);
+                }
                 break;
             case Step.GearTarget:
             case Step.MaterialTarget:
-                if (now >= _deadline)
-                {
-                    string missingCursor = _step == Step.GearTarget ? "Gear target did not open." : "Material target did not open.";
-                    if (_repairCursor is uint id && world.TargetManager.IsCurrentServerCursor(id))
-                        world.TargetManager.CancelTarget(preserveAutoTarget: true);
-                    ReturnItem(missingCursor, now);
-                }
-                else if (_repairCursor is uint cursorId && now >= _notBefore)
+                if (_repairCursor is uint cursorId)
                     AnswerCursor(cursorId, pack, now);
+                else if (now >= _deadline)
+                    ReturnItem(_step == Step.GearTarget ? "Gear target did not open." : "Material target did not open.", now);
                 break;
             case Step.Result:
-                if (now >= _notBefore && item?.Container == pack.Serial && WorldDurability(item) is { Max: > 0 } durability && durability.Current >= durability.Max)
+                if (item?.Container == pack.Serial && WorldDurability(item) is { Max: > 0 } durability && durability.Current >= durability.Max)
                 {
                     _repaired++;
                     ReturnItem(null, now);
@@ -265,70 +318,62 @@ internal sealed class RepairBagRun(World world)
                 else if (now >= _nextPropertyRequest)
                 {
                     SharedStore.AddMegaCliLocRequest(_order.Serial);
-                    _nextPropertyRequest = now + 700;
+                    _nextPropertyRequest = now + PropertyRefreshMs;
                 }
                 break;
             case Step.ReturnGear:
-                if (now >= _notBefore)
-                    MoveBackToOriginalBag(now);
+                if (item?.Container == _order.Container)
+                    CompleteOrder(now);
+                else if (item?.Container == pack.Serial && CanUseOrMove())
+                    MoveBackToOriginalBag(item, pack, now);
+                else if (now >= _deadline)
+                    ReturnUnconfirmed(now);
                 break;
             case Step.Returned:
-                if (item?.Container == _order.Container && now >= _notBefore)
-                {
-                    if (_failure != null)
-                        Finish(_failure);
-                    else
-                        WaitFor(Step.Next, now);
-                }
+                if (item?.Container == _order.Container)
+                    CompleteOrder(now);
                 else if (now >= _deadline)
-                    Finish("Could not confirm the item returned to its original bag. Check your backpack.");
+                    ReturnUnconfirmed(now);
                 break;
         }
     }
 
     private void BeginNext(Item pack, long now)
     {
-        if (!_queue.TryDequeue(out _order))
-        {
-            Finish(null);
-            return;
-        }
-
+        _order = _queue.Dequeue();
+        _failure = null;
         if (world.Items.Get(_order.Serial) is not { IsDestroyed: false } item ||
             item.Container != _order.Container || !IsInside(world, item, _root) || !IsInside(world, item, pack.Serial))
         {
-            Finish("An item moved out of the selected bag.");
+            Skip("The item moved out of the selected bag.", now);
             return;
         }
 
-        if (WorldDurability(item) is not { Max: > 0 } durability)
+        if (IsJewelry(item.ItemData.Name, (Layer)item.ItemData.Layer) ||
+            WorldDurability(item) is not { Max: > 0 } durability || durability.Current >= durability.Max)
         {
-            Finish("An item's durability is unavailable.");
+            WaitFor(Step.Next, now);
             return;
         }
 
-        if (durability.Current >= durability.Max)
-        {
-            _step = Step.Next;
-            return;
-        }
+        world.OPL.TryGetNameAndData(item.Serial, out string displayName, out _);
+        _order = _order with { Method = Classify(item.ItemData.Name, item.OriginalGraphic, displayName ?? item.OPLName ?? item.Name) };
 
         if (FindMissingSupply(_order.Method) is { } missing)
         {
-            Finish($"Missing {missing}.");
+            Skip($"Missing {missing}.", now);
             return;
         }
 
-        _tool = FindSupply(_order.Method, tool: true)!.Serial;
         if (!GameActions.PickUp(world, item.Serial, 0, 0, 1, skipQueue: true))
         {
-            Finish("Could not pick up the gear.");
+            Skip("Could not pick up the gear.", now);
             return;
         }
 
         Status = $"Repairing item {_total - _queue.Count} of {_total}…";
         GameActions.DropItem(item.Serial, 0xFFFF, 0xFFFF, 0, pack.Serial);
-        WaitFor(Step.InBackpack, now, MoveSettleMs);
+        WaitFor(Step.InBackpack, now);
     }
 
     private DurabilityInfo? WorldDurability(Item item) =>
@@ -357,71 +402,103 @@ internal sealed class RepairBagRun(World world)
 
         if (world.Items.Get(_order.Serial) is not { } item || item.Container != pack.Serial)
         {
-            world.TargetManager.CancelTarget(preserveAutoTarget: true);
-            Finish("The item moved before it could be repaired.");
+            ReturnItem("The item moved before it could be repaired.", now);
             return;
         }
 
         if (_order.Method == Method.Blacksmithing && !HasNearbyAnvil())
         {
-            world.TargetManager.CancelTarget(preserveAutoTarget: true);
             ReturnItem("Stand next to an anvil for blacksmith repairs.", now);
             return;
         }
 
-        if (FindSupply(_order.Method, tool: false) is not { } material)
+        bool gearTarget = _step == Step.GearTarget;
+        bool needsMaterial = NeedsMaterialTarget(_order.Method);
+        Item? material = needsMaterial ? FindSupply(_order.Method, tool: false) : null;
+        if (needsMaterial && material == null)
         {
-            world.TargetManager.CancelTarget(preserveAutoTarget: true);
             ReturnItem("The repair material is no longer available.", now);
             return;
         }
 
-        if (_step == Step.GearTarget)
-        {
-            WaitFor(Step.MaterialTarget, now, TargetSettleMs);
-            world.TargetManager.Target(_order.Serial);
-        }
+        if (gearTarget && needsMaterial)
+            WaitFor(Step.MaterialTarget, now);
         else
         {
-            WaitFor(Step.Result, now, RepairSettleMs);
-            _nextPropertyRequest = now + 700;
-            world.TargetManager.Target(material.Serial);
+            WaitFor(Step.Result, now);
+            _nextPropertyRequest = now;
         }
+
+        world.TargetManager.Target(gearTarget ? _order.Serial : material!.Serial);
     }
 
     private void ReturnItem(string? failure, long now)
     {
+        if (_repairCursor is uint cursorId && world.TargetManager.IsCurrentServerCursor(cursorId))
+            world.TargetManager.CancelTarget(preserveAutoTarget: true);
+
         _failure = failure;
-        WaitFor(Step.ReturnGear, now, MoveSettleMs);
+        WaitFor(Step.ReturnGear, now);
     }
 
-    private void MoveBackToOriginalBag(long now)
+    private void MoveBackToOriginalBag(Item item, Item pack, long now)
     {
-        if (world.Player.Backpack is not { } pack || world.Items.Get(_order.Serial) is not { } item ||
-            world.Items.Get(_order.Container) is not { IsDestroyed: false } original ||
+        if (world.Items.Get(_order.Container) is not { IsDestroyed: false } original ||
             !IsInside(world, original, pack.Serial) || (_order.Container != _root && !IsInside(world, original, _root)) ||
-            item.Container != pack.Serial || !GameActions.PickUp(world, item.Serial, 0, 0, 1, skipQueue: true))
+            !GameActions.PickUp(world, item.Serial, 0, 0, 1, skipQueue: true))
         {
-            Finish("Could not return the gear to its original bag. Check your backpack.");
+            ReturnUnconfirmed(now);
             return;
         }
 
         GameActions.DropItem(item.Serial, _order.X, _order.Y, 0, _order.Container);
-        WaitFor(Step.Returned, now, MoveSettleMs);
+        WaitFor(Step.Returned, now);
     }
 
-    private void WaitFor(Step step, long now, int settleMs = 0)
+    private void ReturnUnconfirmed(long now)
+    {
+        _unconfirmedReturns++;
+        CompleteOrder(now);
+    }
+
+    private void Skip(string reason, long now)
+    {
+        _failure = reason;
+        CompleteOrder(now);
+    }
+
+    private void CompleteOrder(long now)
+    {
+        if (_failure != null)
+            _itemFailures[_order.Serial] = _failure;
+
+        WaitFor(Step.Next, now);
+    }
+
+    private void WaitFor(Step step, long now)
     {
         _step = step;
         _repairCursor = null;
-        _notBefore = now + settleMs;
-        _deadline = _notBefore + StepTimeoutMs;
+        _rejection = null;
+        _deadline = now + StepTimeoutMs;
+    }
+
+    internal void Stop()
+    {
+        EventSink.RawMessageReceived -= OnMessage;
+        _step = Step.Idle;
+        _queue.Clear();
     }
 
     private void Finish(string? reason)
     {
-        _step = Step.Idle;
-        _queue.Clear();
-        Status = $"Repaired {_repaired} of {_total}." + (reason == null ? "" : $" {reason}");
+        Stop();
+        Status = $"Repaired {_repaired} of {_total}.";
+        if (_itemFailures.Count > 0)
+            Status += $" Failed or skipped: {_itemFailures.Count}.";
+        if (_unconfirmedReturns > 0)
+            Status += $" Unconfirmed returns: {_unconfirmedReturns}.";
+        if (reason != null)
+            Status += $" {reason}";
     }
 }

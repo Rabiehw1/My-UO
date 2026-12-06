@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ClassicUO.Assets;
 using ClassicUO.Configuration;
+using ClassicUO.Game.Data;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI.Controls;
@@ -30,7 +31,7 @@ internal sealed class RepairBagGump : Gump
     private static readonly RepairBagRun.Method[] Methods =
     [
         RepairBagRun.Method.Blacksmithing, RepairBagRun.Method.Tailoring,
-        RepairBagRun.Method.Carpentry, RepairBagRun.Method.Unknown
+        RepairBagRun.Method.Carpentry, RepairBagRun.Method.MendingOil
     ];
 
     private sealed record ReviewItem(Item Item, string Name, DurabilityInfo Durability);
@@ -38,9 +39,9 @@ internal sealed class RepairBagGump : Gump
     private readonly Action<object> _pickBag;
     private readonly Queue<Item> _bags = new();
     private readonly HashSet<uint> _visited = new();
-    private readonly List<Item> _items = new();
+    private readonly List<uint> _itemSerials = new();
     private readonly Dictionary<RepairBagRun.Method, List<ReviewItem>> _groups = new();
-    private readonly HashSet<RepairBagRun.Method> _collapsed = [RepairBagRun.Method.Unknown];
+    private readonly HashSet<RepairBagRun.Method> _collapsed = new();
     private readonly Dictionary<RepairBagRun.Method, string[]> _missing = new();
     private readonly DataBox _rows, _banner;
     private readonly ModernScrollArea _scroll;
@@ -159,6 +160,12 @@ internal sealed class RepairBagGump : Gump
         });
     }
 
+    public override void Dispose()
+    {
+        _run?.Stop();
+        base.Dispose();
+    }
+
     internal bool TryCursor(CursorTarget cursor, TargetType type, uint cursorId) => _run.TryCursor(cursor, type, cursorId);
 
     private void StartRepair()
@@ -219,7 +226,7 @@ internal sealed class RepairBagGump : Gump
         _opening = null;
         _bags.Clear();
         _visited.Clear();
-        _items.Clear();
+        _itemSerials.Clear();
         _orders.Clear();
         _repairAll.IsEnabled = false;
         _reviewing = false;
@@ -330,9 +337,10 @@ internal sealed class RepairBagGump : Gump
             {
                 if (IsBag(item))
                     _bags.Enqueue(item);
-                else if (!item.ItemData.IsContainer && IsInside(item, root.Serial))
+                else if (!item.ItemData.IsContainer && IsInside(item, root.Serial) &&
+                    !RepairBagRun.IsJewelry(item.ItemData.Name, (Layer)item.ItemData.Layer))
                 {
-                    _items.Add(item);
+                    _itemSerials.Add(item.Serial);
                     World.OPL.Contains(item.Serial);
                 }
             }
@@ -352,23 +360,23 @@ internal sealed class RepairBagGump : Gump
     private void ShowReview(string? message = null)
     {
         _groups.Clear();
-        foreach (Item item in _items)
+        foreach (uint serial in _itemSerials)
         {
-            if (_root == null || !IsInside(item, _root.Serial))
+            if (_root == null || World.Items.Get(serial) is not { } item || !IsInside(item, _root.Serial) ||
+                RepairBagRun.IsJewelry(item.ItemData.Name, (Layer)item.ItemData.Layer))
                 continue;
 
             World.OPL.TryGetNameAndData(item.Serial, out string name, out string data);
             DurabilityInfo durability = DurabilityManager.ParseDurability(item.Serial, item.Container, data ?? "");
-            if (durability.Max > 0 && durability.Current >= durability.Max ||
-                durability.Max == 0 && !item.ItemData.IsWearable && !item.ItemData.IsWeapon)
+            if (durability.Max <= 0 || durability.Current >= durability.Max)
                 continue;
 
-            RepairBagRun.Method method = durability.Max > 0
-                ? RepairBagRun.Classify(item.ItemData.Name, item.OriginalGraphic) : RepairBagRun.Method.Unknown;
+            string displayName = string.IsNullOrWhiteSpace(name) ? item.OPLName ?? item.Name ?? $"Item 0x{item.Serial:X}" : name;
+            RepairBagRun.Method method = RepairBagRun.Classify(item.ItemData.Name, item.OriginalGraphic, displayName);
             if (!_groups.TryGetValue(method, out var group))
                 _groups[method] = group = new List<ReviewItem>();
 
-            group.Add(new ReviewItem(item, string.IsNullOrWhiteSpace(name) ? item.Name ?? $"Item 0x{item.Serial:X}" : name, durability));
+            group.Add(new ReviewItem(item, displayName, durability));
         }
 
         _scanning = false;
@@ -386,7 +394,7 @@ internal sealed class RepairBagGump : Gump
         bool changed = false;
         foreach (var method in Methods)
         {
-            string[] missing = method != RepairBagRun.Method.Unknown && _groups.ContainsKey(method)
+            string[] missing = _groups.ContainsKey(method)
                 ? _run.MissingSupplies(method).ToArray() : [];
             changed |= !_missing.TryGetValue(method, out var previous) || !missing.SequenceEqual(previous);
             _missing[method] = missing;
@@ -399,7 +407,7 @@ internal sealed class RepairBagGump : Gump
         _orders.Clear();
         foreach (var (method, items) in _groups)
         {
-            if (method == RepairBagRun.Method.Unknown || _missing[method].Length > 0)
+            if (_missing[method].Length > 0)
                 continue;
 
             foreach (var row in items)
@@ -411,7 +419,7 @@ internal sealed class RepairBagGump : Gump
         }
 
         _repairAll.IsEnabled = _orders.Count > 0;
-        int damaged = _groups.Values.Sum(group => group.Count(row => row.Durability.Max > 0));
+        int damaged = _groups.Values.Sum(group => group.Count);
         _status.Text = message ?? $"{_orders.Count} ready · {damaged} damaged" +
             (_unreadableBags == 0 ? "" : $" · {_unreadableBags} bag(s) unreadable");
     }
@@ -479,38 +487,74 @@ internal sealed class RepairBagGump : Gump
         _rows.Add(Fill(8, y + (height - 34) / 2, 34, 34, new Color(53, 40, 27)));
         AddIcon(_rows, row.Item.DisplayedGraphic, row.Item.Hue, 10, y + (height - 30) / 2, 30);
         _rows.Add(name);
-        bool readable = row.Durability.Max > 0;
-        _rows.Add(Caption(readable ? $"{row.Durability.Current} / {row.Durability.Max}" : "—",
+        _rows.Add(Caption($"{row.Durability.Current} / {row.Durability.Max}",
             320, y + (height - 18) / 2, 83, 16, center: true));
-        bool ready = method != RepairBagRun.Method.Unknown && _missing[method].Length == 0;
-        Color badgeColor = ready ? new Color(36, 66, 53) : new Color(67, 47, 27);
+        bool ready = _missing[method].Length == 0;
+        string? failure = _run.GetItemFailure(row.Item.Serial);
+        Color badgeColor = ready && failure == null ? new Color(36, 66, 53) : new Color(67, 47, 27);
         _rows.Add(Fill(410, y + (height - 24) / 2, 88, 24, badgeColor));
-        var status = Caption(ready ? "Ready" : method == RepairBagRun.Method.Unknown ? "Skipped" : "Blocked",
-            410, y + (height - 15) / 2, 88, 14, center: true, color: ready ? Cream : Amber);
-        status.AcceptMouseInput = method == RepairBagRun.Method.Unknown;
-        if (status.AcceptMouseInput)
-            status.SetTooltip(readable ? "Unsupported repair method" : "Durability unavailable");
+        string label = !ready ? "Blocked" : failure == null ? "Ready" : "Retry";
+        var status = Caption(label, 410, y + (height - 15) / 2, 88, 14, center: true, color: ready && failure == null ? Cream : Amber);
+        if (failure != null)
+        {
+            status.AcceptMouseInput = true;
+            status.SetTooltip(failure);
+        }
         _rows.Add(status);
         return height;
     }
 
-    private static void AddIcon(Control parent, ushort graphic, ushort hue, int x, int y, int size)
-    {
-        var icon = new StaticPic(graphic, hue) { AcceptMouseInput = false, CanMove = false };
-        if (icon.IsDisposed || icon.Width <= 0 || icon.Height <= 0)
-            return;
+    private static void AddIcon(Control parent, ushort graphic, ushort hue, int x, int y, int size) =>
+        parent.Add(new ItemIcon(graphic, hue, size) { X = x, Y = y });
 
-        double scale = Math.Min(1d, (double)size / Math.Max(icon.Width, icon.Height));
-        icon.Width = Math.Max(1, (int)Math.Round(icon.Width * scale));
-        icon.Height = Math.Max(1, (int)Math.Round(icon.Height * scale));
-        icon.X = x + (size - icon.Width) / 2;
-        icon.Y = y + (size - icon.Height) / 2;
-        parent.Add(icon);
+    private sealed class ItemIcon : Control
+    {
+        private readonly SpriteInfo _art;
+        private readonly Rectangle _source;
+        private readonly Rectangle _destination;
+        private readonly ushort _hue;
+        private readonly bool _partialHue;
+
+        internal ItemIcon(ushort graphic, ushort hue, int size)
+        {
+            Width = Height = size;
+            AcceptMouseInput = WantUpdateSize = false;
+
+            var arts = Client.Game.UO.Arts;
+            _art = arts.GetArt(graphic);
+            if (_art.Texture == null)
+                return;
+
+            // The cached bounds store the distance between the first and last visible pixel.
+            Rectangle bounds = arts.GetRealArtBounds(graphic);
+            var crop = new Rectangle(_art.UV.X + bounds.X, _art.UV.Y + bounds.Y, bounds.Width + 1, bounds.Height + 1);
+            _source = bounds.IsEmpty ? _art.UV : Rectangle.Intersect(crop, _art.UV);
+            if (_source.Width <= 0 || _source.Height <= 0)
+                return;
+
+            double scale = Math.Min(1d, (double)size / Math.Max(_source.Width, _source.Height));
+            int width = Math.Max(1, (int)Math.Round(_source.Width * scale));
+            int height = Math.Max(1, (int)Math.Round(_source.Height * scale));
+            _destination = new Rectangle((size - width) / 2, (size - height) / 2, width, height);
+            _hue = hue;
+            _partialHue = Client.Game.UO.FileManager.TileData.GetStaticTile(graphic).IsPartialHue;
+        }
+
+        public override bool Draw(UltimaBatcher2D batcher, int x, int y)
+        {
+            if (_art.Texture == null || _destination.IsEmpty)
+                return false;
+
+            Rectangle destination = _destination;
+            destination.Offset(x, y);
+            batcher.Draw(_art.Texture, destination, _source, ShaderHueTranslator.GetHueVector(_hue, _partialHue, Alpha));
+            return true;
+        }
     }
 
     private static string GroupName(RepairBagRun.Method method) => method switch
     {
-        RepairBagRun.Method.Unknown => "Unsupported",
+        RepairBagRun.Method.MendingOil => "Mending Oil",
         _ => method.ToString()
     };
 
