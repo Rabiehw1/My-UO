@@ -1,7 +1,6 @@
 using System.Linq;
 using ClassicUO.Configuration;
 using ClassicUO.Game.Scenes;
-using ClassicUO.Game.UI.Gumps;
 
 namespace ClassicUO.Game.Managers.Hotkeys
 {
@@ -53,7 +52,6 @@ namespace ClassicUO.Game.Managers.Hotkeys
         public const string WeaponSwitchId = "weapon-switch.auto";
         public const string HealingAssistantToggleId = "healing-assistant.toggle";
         public const string AutoLootToggleId = "auto-loot.toggle";
-        public const string OpenRepairBagId = "crafting.repairbag.open";
 
         /// <summary>Register all systems' hotkeys. Safe to call again on profile switch.</summary>
         public static void RegisterAll()
@@ -66,11 +64,6 @@ namespace ClassicUO.Game.Managers.Hotkeys
             RegisterChat();
             HotKeys.Register(WeaponSwitchId, "Auto Switch Weapon", new HotkeyBinding(), "Weapon Switch",
                 () => GameScene.Instance?.SwitchWeapon());
-            HotKeys.Register(OpenRepairBagId, "Open Repair Bag", new HotkeyBinding(), "Crafting", () =>
-            {
-                if (World.Instance is { InGame: true } world)
-                    RepairBagGump.Open(world);
-            });
             HotKeys.Register(HealingAssistantToggleId, "Toggle Healing Assistant", new HotkeyBinding(), "Healing Assistant",
                 ToggleHealingAssistant);
             HotKeys.Register(AutoLootToggleId, "Toggle Auto Loot", new HotkeyBinding(), "Auto Loot", ToggleAutoLoot);

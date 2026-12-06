@@ -8,6 +8,7 @@ using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI.Controls;
 using ClassicUO.Input;
+using ClassicUO.Renderer;
 using FontStashSharp.RichText;
 using Microsoft.Xna.Framework;
 
@@ -15,21 +16,40 @@ namespace ClassicUO.Game.UI.Gumps;
 
 internal sealed class RepairBagGump : Gump
 {
+    private const int PanelWidth = 552;
+    private const int PanelHeight = 540;
+    private const int ContentWidth = PanelWidth - 32;
+    private const int BannerY = 86;
+    private const int FooterY = 486;
+    private static readonly Color Bronze = new(139, 103, 55);
+    private static readonly Color Cream = new(242, 220, 183);
+    private static readonly Color Amber = new(251, 204, 118);
+    private static readonly Color Teal = new(35, 64, 63);
+    private static readonly RepairBagRun.Method[] Methods =
+    [
+        RepairBagRun.Method.Blacksmithing, RepairBagRun.Method.Tailoring,
+        RepairBagRun.Method.Carpentry, RepairBagRun.Method.Unknown
+    ];
+
+    private sealed record ReviewItem(Item Item, string Name, DurabilityInfo Durability);
+
     private readonly Action<object> _pickBag;
     private readonly Queue<Item> _bags = new();
     private readonly HashSet<uint> _visited = new();
     private readonly List<Item> _items = new();
-    private readonly DataBox _rows;
+    private readonly Dictionary<RepairBagRun.Method, List<ReviewItem>> _groups = new();
+    private readonly HashSet<RepairBagRun.Method> _collapsed = [RepairBagRun.Method.Unknown];
+    private readonly Dictionary<RepairBagRun.Method, string[]> _missing = new();
+    private readonly DataBox _rows, _banner;
+    private readonly ModernScrollArea _scroll;
     private readonly TextBox _status;
-    private readonly NiceButton _select, _repairAll;
-    private readonly List<NiceButton> _toolButtons = new();
-    private readonly TextBox _toolStatus;
+    private readonly PanelButton _select, _repairAll, _automatic, _close;
     private readonly List<RepairBagRun.Order> _orders = new();
     private readonly RepairBagRun _run;
     private Item? _root, _opening;
-    private long _nextScan, _openDeadline;
+    private long _nextScan, _openDeadline, _nextReviewCheck;
     private int _unreadableBags;
-    private bool _scanning, _waitingForProperties;
+    private bool _scanning, _waitingForProperties, _reviewing;
 
     internal static void Open(World world)
     {
@@ -41,96 +61,67 @@ internal sealed class RepairBagGump : Gump
 
     private RepairBagGump(World world) : base(world, 0, 0)
     {
-        (X, Y, Width, Height) = (135, 110, 500, 455);
+        (X, Y, Width, Height) = (135, 110, PanelWidth, PanelHeight);
         CanMove = CanCloseWithRightClick = AcceptMouseInput = true;
         WantUpdateSize = false;
 
-        Add(Fill(0, 0, Width, Height, new Color(125, 93, 55)));
-        Add(Fill(2, 2, Width - 4, Height - 4, new Color(24, 22, 20)));
-        Add(Caption("Repair Bag", 0, 13, Width, 28, center: true));
+        Add(Fill(0, 0, Width, Height, Bronze));
+        Add(Fill(2, 2, Width - 4, Height - 4, new Color(26, 22, 18)));
+        Add(Fill(4, 4, Width - 8, 43, Teal));
+        Add(Fill(4, 47, Width - 8, 1, Bronze));
+        Add(Caption("Repair Bag", 48, 10, Width - 96, 25, center: true));
+        AddIcon(this, 0x0FB0, 0, PanelWidth / 2 - 102, 9, 30);
 
         bool liveShard = MageCraftMenu.IsOmegaLive(world.ServerName, ProfileManager.CurrentProfile?.ServerName,
             Settings.GlobalSettings.LastServerName, Settings.GlobalSettings.IP);
-        _status = Caption(liveShard
-            ? "Select a bag in your backpack." : "Repair Bag is available on Omega live.",
-            16, 55, 468, 16);
-        _status.MultiLine = true;
-        Add(_status);
+        _status = Add(Caption(liveShard ? "Select a bag in your backpack." : "Repair Bag is available on Omega live.",
+            16, 57, ContentWidth, 16, center: true));
 
-        var scroll = new ModernScrollArea(16, 110, 468, 232);
-        _rows = new DataBox(0, 0, 450, 1) { WantUpdateSize = true };
-        scroll.Add(_rows);
-        Add(scroll);
+        _banner = Add(new DataBox(16, BannerY, ContentWidth, 0));
+        _scroll = Add(new ModernScrollArea(16, BannerY, ContentWidth, FooterY - BannerY)
+        {
+            TrackColor = new Color(45, 34, 25),
+            ThumbColor = Bronze,
+            ThumbHoverColor = Amber
+        });
+        _rows = _scroll.Add(new DataBox(0, 0, ContentWidth - 14, 0));
 
         _pickBag = PickBag;
         _run = new RepairBagRun(world);
-        _select = AddButton(16, 406, "Select Bag", SelectBag);
-        _select.SetTooltip("Scan a bag for damaged gear. Stand next to an anvil for blacksmith repairs.");
-        _select.IsEnabled = liveShard;
-        _repairAll = AddButton(352, 406, "Repair All", StartRepair);
-        _repairAll.IsEnabled = false;
-        _toolStatus = Caption("Repair tools · automatic", 16, 350, 330, 14);
-        Add(_toolStatus);
-        AddToolButton(16, "Hammer", RepairBagRun.Method.Blacksmithing, liveShard);
-        AddToolButton(184, "Sewing Kit", RepairBagRun.Method.Tailoring, liveShard);
-        AddToolButton(352, "Dovetail Saw", RepairBagRun.Method.Carpentry, liveShard);
-        NiceButton automatic = AddButton(184, 406, "Auto Tools", () =>
+        _close = Add(new PanelButton(PanelWidth - 40, 10, 28, 27, "×", Dispose));
+        Add(Fill(16, FooterY, ContentWidth, 1, Bronze));
+        _select = Add(new PanelButton(16, FooterY + 10, 138, 32, "Select Bag", SelectBag) { IsEnabled = liveShard });
+        _automatic = Add(new PanelButton(200, FooterY + 10, 152, 32, "Auto Tools", () =>
         {
             _run.UseAutomaticTools();
-            _toolStatus.Text = "Repair tools · automatic";
-            if (_root != null)
-                ShowReview();
-        });
-        automatic.IsEnabled = liveShard;
-        _toolButtons.Add(automatic);
-    }
-
-    private NiceButton AddButton(int x, int y, string label, Action action)
-    {
-        var button = new NiceButton(x, y, 132, 30, ButtonAction.Activate, label)
-        {
-            IsSelectable = false,
-            AlwaysShowBackground = true,
-            DisplayBorder = true
-        };
-        button.MouseUp += (_, args) =>
-        {
-            if (button.IsEnabled && args.Button == MouseButtonType.Left)
-                action();
-        };
-        Add(button);
-        return button;
-    }
-
-    private void AddToolButton(int x, string label, RepairBagRun.Method method, bool liveShard)
-    {
-        NiceButton button = AddButton(x, 371, label, () => PickTool(method));
-        button.IsEnabled = liveShard;
-        button.SetTooltip("Choose a specific tool from your backpack.");
-        _toolButtons.Add(button);
+            ShowReview();
+        }) { IsEnabled = false });
+        _automatic.SetTooltip("Use automatic tool selection for all crafts.");
+        _repairAll = Add(new PanelButton(PanelWidth - 154, FooterY + 10, 138, 32, "Repair All", StartRepair)
+            { IsEnabled = false });
     }
 
     private void PickTool(RepairBagRun.Method method)
     {
         if (World.TargetManager.IsTargeting)
         {
-            _toolStatus.Text = "Finish the current target first.";
+            _status.Text = "Finish the current target first.";
             return;
         }
 
         string name = RepairBagRun.ToolName(method);
-        _toolStatus.Text = $"Target the {name} to use.";
+        _status.Text = $"Target the {name} to use.";
         World.TargetManager.SetTargeting(target =>
         {
             if (IsDisposed)
                 return;
             if (target is not Item item || !_run.SelectTool(method, item))
             {
-                _toolStatus.Text = $"Choose a {name} from your backpack.";
+                _status.Text = $"Choose a {name} from your backpack.";
                 return;
             }
 
-            _toolStatus.Text = $"Selected {name} · 0x{item.Serial:X}";
+            _status.Text = $"Selected {name} · 0x{item.Serial:X}";
             if (_root != null)
                 ShowReview();
         });
@@ -146,19 +137,20 @@ internal sealed class RepairBagGump : Gump
             return;
         }
 
+        _reviewing = false;
         _orders.Clear();
-        _select.IsEnabled = _repairAll.IsEnabled = CanCloseWithRightClick = false;
+        _select.IsEnabled = _repairAll.IsEnabled = _automatic.IsEnabled = _close.IsEnabled = CanCloseWithRightClick = false;
         _status.Text = _run.Status;
-        SetToolButtons(false);
+        DrawReview();
     }
 
     private static AlphaBlendControl Fill(int x, int y, int width, int height, Color color) =>
         new(1f) { X = x, Y = y, Width = width, Height = height, BaseColor = color, WantUpdateSize = false };
 
-    private static TextBox Caption(string text, int x, int y, int width, int size, bool center = false)
+    private static TextBox Caption(string text, int x, int y, int width, int size, bool center = false, Color? color = null, bool wrap = false)
     {
-        var label = TextBox.GetOne(text, EmbeddedFontNames.ALAGARD, size, new Color(242, 220, 183),
-            new TextBox.RTLOptions { Width = width, Align = center ? TextHorizontalAlignment.Center : TextHorizontalAlignment.Left });
+        var label = TextBox.GetOne(text, EmbeddedFontNames.ALAGARD, size, color ?? Cream,
+            new TextBox.RTLOptions { Width = width, MultiLine = wrap, Align = center ? TextHorizontalAlignment.Center : TextHorizontalAlignment.Left });
         label.X = x;
         label.Y = y;
         label.AcceptMouseInput = false;
@@ -197,7 +189,10 @@ internal sealed class RepairBagGump : Gump
         _items.Clear();
         _orders.Clear();
         _repairAll.IsEnabled = false;
-        _rows.Clear();
+        _reviewing = false;
+        _groups.Clear();
+        _missing.Clear();
+        DrawReview();
         _unreadableBags = 0;
         _waitingForProperties = false;
         _nextScan = 0;
@@ -205,7 +200,7 @@ internal sealed class RepairBagGump : Gump
         _bags.Enqueue(backpack);
         _scanning = true;
         _select.IsEnabled = false;
-        SetToolButtons(false);
+        _automatic.IsEnabled = false;
         _status.Text = "Reading the bag and its sub-bags…";
     }
 
@@ -225,21 +220,34 @@ internal sealed class RepairBagGump : Gump
             _status.Text = _run.Status;
             if (!_run.Running)
             {
-                _select.IsEnabled = CanCloseWithRightClick = true;
-                SetToolButtons(true);
+                _select.IsEnabled = _close.IsEnabled = CanCloseWithRightClick = true;
+                ShowReview(_run.Status);
             }
             return;
         }
 
         long now = Environment.TickCount64;
-        if (!_scanning || now < _nextScan)
+        if (!_scanning)
+        {
+            if (_reviewing && now >= _nextReviewCheck)
+            {
+                _nextReviewCheck = now + 1000;
+                if (RefreshMissing())
+                {
+                    UpdateOrders();
+                    DrawReview();
+                }
+            }
+            return;
+        }
+
+        if (now < _nextScan)
             return;
 
         if (_root is not { } root || World.Player?.Backpack is not { } backpack || !IsInside(root, backpack.Serial))
         {
             _scanning = false;
             _select.IsEnabled = true;
-            SetToolButtons(true);
             _status.Text = "The selected bag is no longer in your backpack.";
             return;
         }
@@ -306,21 +314,9 @@ internal sealed class RepairBagGump : Gump
         ShowReview();
     }
 
-    private void SetToolButtons(bool enabled)
+    private void ShowReview(string? message = null)
     {
-        foreach (NiceButton button in _toolButtons)
-            button.IsEnabled = enabled;
-    }
-
-    private void ShowReview()
-    {
-        _rows.Clear();
-        _orders.Clear();
-        SetToolButtons(true);
-        _scanning = false;
-        _select.IsEnabled = true;
-        int y = 0;
-        int damaged = 0;
+        _groups.Clear();
         foreach (Item item in _items)
         {
             if (_root == null || !IsInside(item, _root.Serial))
@@ -328,37 +324,205 @@ internal sealed class RepairBagGump : Gump
 
             World.OPL.TryGetNameAndData(item.Serial, out string name, out string data);
             DurabilityInfo durability = DurabilityManager.ParseDurability(item.Serial, item.Container, data ?? "");
-            if (durability.Max > 0 && durability.Current >= durability.Max)
+            if (durability.Max > 0 && durability.Current >= durability.Max ||
+                durability.Max == 0 && !item.ItemData.IsWearable && !item.ItemData.IsWeapon)
                 continue;
 
-            if (durability.Max == 0 && !item.ItemData.IsWearable && !item.ItemData.IsWeapon)
+            RepairBagRun.Method method = durability.Max > 0
+                ? RepairBagRun.Classify(item.ItemData.Name) : RepairBagRun.Method.Unknown;
+            if (!_groups.TryGetValue(method, out var group))
+                _groups[method] = group = new List<ReviewItem>();
+
+            group.Add(new ReviewItem(item, string.IsNullOrWhiteSpace(name) ? item.Name ?? $"Item 0x{item.Serial:X}" : name, durability));
+        }
+
+        _scanning = false;
+        _reviewing = true;
+        _select.IsEnabled = _automatic.IsEnabled = true;
+        RefreshMissing();
+        UpdateOrders(message);
+        DrawReview();
+        _scroll.ResetScrollbarPosition();
+    }
+
+    private bool RefreshMissing()
+    {
+        bool changed = false;
+        foreach (var method in Methods)
+        {
+            string[] missing = method != RepairBagRun.Method.Unknown && _groups.ContainsKey(method)
+                ? _run.MissingSupplies(method).ToArray() : [];
+            changed |= !_missing.TryGetValue(method, out var previous) || !missing.SequenceEqual(previous);
+            _missing[method] = missing;
+        }
+        return changed;
+    }
+
+    private void UpdateOrders(string? message = null)
+    {
+        _orders.Clear();
+        foreach (var (method, items) in _groups)
+        {
+            if (method == RepairBagRun.Method.Unknown || _missing[method].Length > 0)
                 continue;
 
-            RepairBagRun.Method method = RepairBagRun.Classify(item.ItemData.Name);
-            string detail;
-            if (durability.Max == 0)
-                detail = "Skipped · durability unavailable";
-            else if (method == RepairBagRun.Method.Unknown)
-                detail = $"{durability.Current} / {durability.Max} · unsupported repair method";
-            else
+            foreach (var row in items)
             {
-                string? missing = _run.FindMissingSupply(method);
-                detail = $"{durability.Current} / {durability.Max} · {method}";
-                if (missing == null)
+                Item item = row.Item;
+                if (_root != null && IsInside(item, _root.Serial))
                     _orders.Add(new RepairBagRun.Order(item.Serial, item.Container, item.X, item.Y, method));
-                else
-                    detail += $" · missing {missing}";
             }
-            if (durability.Max > 0)
-                damaged++;
-
-            _rows.Add(Caption(string.IsNullOrWhiteSpace(name) ? item.Name ?? $"Item 0x{item.Serial:X}" : name, 4, y, 442, 16));
-            _rows.Add(Caption(detail, 4, y + 20, 442, 14));
-            y += 43;
         }
 
         _repairAll.IsEnabled = _orders.Count > 0;
-        _status.Text = $"{_orders.Count} ready of {damaged} damaged item(s)." +
-            (_unreadableBags == 0 ? "" : $" {_unreadableBags} bag(s) could not be opened.");
+        int damaged = _groups.Values.Sum(group => group.Count(row => row.Durability.Max > 0));
+        _status.Text = message ?? $"{_orders.Count} ready · {damaged} damaged" +
+            (_unreadableBags == 0 ? "" : $" · {_unreadableBags} bag(s) unreadable");
+    }
+
+    private void DrawReview()
+    {
+        _banner.Clear();
+        _rows.Clear();
+        int top = 0;
+        if (_reviewing)
+        {
+            foreach (var method in Methods)
+            {
+                if (!_missing.TryGetValue(method, out var missing) || missing.Length == 0)
+                    continue;
+
+                var text = Caption($"Missing {string.Join(", ", missing)}", 12, top + 7,
+                    ContentWidth - 166, 15, color: Amber, wrap: true);
+                int height = Math.Max(34, text.Height + 13);
+                _banner.Add(Fill(0, top, ContentWidth, height, new Color(145, 90, 29)));
+                _banner.Add(Fill(1, top + 1, ContentWidth - 2, height - 2, new Color(82, 47, 17)));
+                _banner.Add(text);
+                if (missing.Any(value => value.EndsWith(RepairBagRun.ToolName(method), StringComparison.Ordinal)))
+                    _banner.Add(new PanelButton(ContentWidth - 142, top + (height - 25) / 2, 134, 25, ToolAction(method), () => PickTool(method)));
+                top += height + 5;
+            }
+        }
+
+        _banner.Height = top;
+        _scroll.Y = BannerY + top;
+        _scroll.UpdateHeight(FooterY - _scroll.Y - 7);
+        int y = 0;
+        foreach (var method in Methods)
+        {
+            _groups.TryGetValue(method, out var group);
+            int count = group?.Count ?? 0;
+            if (!_reviewing && count == 0)
+                continue;
+
+            bool expanded = count > 0 && !_collapsed.Contains(method);
+            bool canChooseTool = _reviewing && count > 0 && method != RepairBagRun.Method.Unknown;
+            var header = _rows.Add(new PanelButton(0, y, _rows.Width, 34,
+                $"{(expanded ? "−" : "+")}    {GroupName(method)} ({count})", () =>
+                {
+                    if (count == 0)
+                        return;
+                    if (!_collapsed.Add(method))
+                        _collapsed.Remove(method);
+                    DrawReview();
+                }, Teal, leftAligned: true));
+            if (canChooseTool && !_missing[method].Any(value => value.EndsWith(RepairBagRun.ToolName(method), StringComparison.Ordinal)))
+                _rows.Add(new PanelButton(header.Width - 142, y + 4, 134, 25, ToolAction(method), () => PickTool(method)));
+
+            y += 36;
+            if (!expanded || group == null)
+                continue;
+
+            foreach (ReviewItem row in group)
+                y += AddItemRow(row, method, y);
+            y += 6;
+        }
+        _rows.Height = y;
+    }
+
+    private int AddItemRow(ReviewItem row, RepairBagRun.Method method, int y)
+    {
+        var name = Caption(row.Name, 52, y + 9, 262, 16, wrap: true);
+        int height = Math.Max(50, name.Height + 18);
+        _rows.Add(Fill(0, y, _rows.Width, height, new Color(34, 28, 23)));
+        _rows.Add(Fill(0, y + height - 1, _rows.Width, 1, new Color(76, 57, 36)));
+        _rows.Add(Fill(8, y + (height - 34) / 2, 34, 34, new Color(53, 40, 27)));
+        AddIcon(_rows, row.Item.DisplayedGraphic, row.Item.Hue, 10, y + (height - 30) / 2, 30);
+        _rows.Add(name);
+        bool readable = row.Durability.Max > 0;
+        _rows.Add(Caption(readable ? $"{row.Durability.Current} / {row.Durability.Max}" : "—",
+            320, y + (height - 18) / 2, 83, 16, center: true));
+        bool ready = method != RepairBagRun.Method.Unknown && _missing[method].Length == 0;
+        Color badgeColor = ready ? new Color(36, 66, 53) : new Color(67, 47, 27);
+        _rows.Add(Fill(410, y + (height - 24) / 2, 88, 24, badgeColor));
+        var status = Caption(ready ? "Ready" : method == RepairBagRun.Method.Unknown ? "Skipped" : "Blocked",
+            410, y + (height - 15) / 2, 88, 14, center: true, color: ready ? Cream : Amber);
+        status.AcceptMouseInput = method == RepairBagRun.Method.Unknown;
+        if (status.AcceptMouseInput)
+            status.SetTooltip(readable ? "Unsupported repair method" : "Durability unavailable");
+        _rows.Add(status);
+        return height;
+    }
+
+    private static void AddIcon(Control parent, ushort graphic, ushort hue, int x, int y, int size)
+    {
+        var icon = new StaticPic(graphic, hue) { AcceptMouseInput = false, CanMove = false };
+        if (icon.IsDisposed || icon.Width <= 0 || icon.Height <= 0)
+            return;
+
+        double scale = Math.Min(1d, (double)size / Math.Max(icon.Width, icon.Height));
+        icon.Width = Math.Max(1, (int)Math.Round(icon.Width * scale));
+        icon.Height = Math.Max(1, (int)Math.Round(icon.Height * scale));
+        icon.X = x + (size - icon.Width) / 2;
+        icon.Y = y + (size - icon.Height) / 2;
+        parent.Add(icon);
+    }
+
+    private static string GroupName(RepairBagRun.Method method) => method switch
+    {
+        RepairBagRun.Method.Carpentry => "Staff Repair",
+        RepairBagRun.Method.Unknown => "Unsupported",
+        _ => method.ToString()
+    };
+
+    private static string ToolAction(RepairBagRun.Method method) => method switch
+    {
+        RepairBagRun.Method.Blacksmithing => "Choose Hammer",
+        RepairBagRun.Method.Tailoring => "Choose Sewing Kit",
+        _ => "Choose Dovetail Saw"
+    };
+
+    private sealed class PanelButton : Control
+    {
+        private readonly TextBox _label;
+        private readonly Color _background;
+
+        internal PanelButton(int x, int y, int width, int height, string text, Action click,
+            Color? background = null, bool leftAligned = false)
+        {
+            (X, Y, Width, Height) = (x, y, width, height);
+            AcceptMouseInput = true;
+            WantUpdateSize = false;
+            _background = background ?? new Color(62, 44, 28);
+            _label = Caption(text, leftAligned ? 12 : 4, 0, width - (leftAligned ? 16 : 8), height < 28 ? 13 : 16, center: !leftAligned);
+            _label.Y = Math.Max(0, (height - _label.Height) / 2);
+            Add(_label);
+            MouseUp += (_, args) =>
+            {
+                if (IsEnabled && args.Button == MouseButtonType.Left && MouseIsOver)
+                    click();
+            };
+        }
+
+        public override bool Draw(UltimaBatcher2D batcher, int x, int y)
+        {
+            Color fill = IsEnabled ? (MouseIsOver ? Color.Lerp(_background, Bronze, 0.25f) : _background) : new Color(44, 40, 36);
+            Vector3 hue = ShaderHueTranslator.GetHueVector(0, false, Alpha);
+            batcher.Draw(SolidColorTextureCache.GetTexture(fill), new Rectangle(x, y, Width, Height), hue);
+            batcher.DrawRectangle(SolidColorTextureCache.GetTexture(IsEnabled ? Bronze : new Color(79, 70, 58)),
+                x, y, Width, Height, hue);
+            _label.Alpha = IsEnabled ? 1f : 0.52f;
+            return base.Draw(batcher, x, y);
+        }
     }
 }

@@ -125,20 +125,21 @@ internal sealed class RepairBagRun(World world)
         return false;
     }
 
-    internal string? FindMissingSupply(Method method)
+    private string? FindMissingSupply(Method method) => MissingSupplies(method).FirstOrDefault();
+
+    internal IEnumerable<string> MissingSupplies(Method method)
     {
         if (method == Method.Blacksmithing && !HasNearbyAnvil())
-            return "nearby anvil";
+            yield return "nearby anvil";
         if (FindSupply(method, tool: true) == null)
-            return _selectedTools.ContainsKey(method) ? $"selected {ToolName(method)}" : ToolName(method);
+            yield return _selectedTools.ContainsKey(method) ? $"selected {ToolName(method)}" : ToolName(method);
         if (FindSupply(method, tool: false) == null)
-            return method switch
+            yield return method switch
             {
                 Method.Blacksmithing => "ingots",
                 Method.Carpentry => "logs",
                 _ => "hide"
             };
-        return null;
     }
 
     internal bool Start(uint root, IReadOnlyList<Order> orders)
