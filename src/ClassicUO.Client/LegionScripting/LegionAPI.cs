@@ -2245,7 +2245,8 @@ namespace ClassicUO.LegionScripting
                 int sy = sourceY ?? World.Player.Y;
                 int sz = sourceZ ?? World.Player.Z;
 
-                int durationTicks = duration > 0 ? (int)(duration * 1000 / Constants.ITEM_EFFECT_ANIMATION_DELAY) : 0;
+                // A negative duration keeps the effect up; 0 would mean "play once" for stationary effects.
+                int durationTicks = duration > 0 ? (int)(duration * 1000 / Constants.ITEM_EFFECT_ANIMATION_DELAY) : -1;
 
                 World.SpawnEffect
                 (
