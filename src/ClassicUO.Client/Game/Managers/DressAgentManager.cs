@@ -236,16 +236,13 @@ namespace ClassicUO.Game.Managers
         public void AddItemToConfig(DressConfig config, uint serial, string name)
         {
             config = Live(config);
-            if (config.Items.Any(i => i.Serial == serial))
-                return;
-
             Item item = World.Instance.Items.Get(serial);
 
             // The slot the shard says it's worn in beats the art's default slot, which custom shard items can get wrong.
-            byte layer = item == null ? (byte)0 : item.Layer != Layer.Invalid ? (byte)item.Layer : item.ItemData.Layer;
+            byte layer = item == null ? (byte)Layer.Invalid : item.Layer != Layer.Invalid ? (byte)item.Layer : item.ItemData.Layer;
 
-            config.Items.Add(new DressItem { Serial = serial, Name = name, Layer = layer });
-            Save();
+            if (config.SetItem(new DressItem { Serial = serial, Name = name, Layer = layer }))
+                Save();
         }
 
         public void RemoveItemFromConfig(DressConfig config, uint serial)
@@ -560,6 +557,43 @@ namespace ClassicUO.Game.Managers
         public uint UndressBagSerial { get; set; } = 0;
         public List<DressItem> Items { get; set; } = new();
         public bool UseKREquipPacket { get; set; } = false;
+
+        internal bool SetItem(DressItem item)
+        {
+            if (item.Layer == (byte)Layer.Invalid)
+            {
+                DressItem existingItem = Items.FirstOrDefault(existing => existing?.Serial == item.Serial);
+                if (existingItem != null)
+                    item.Layer = existingItem.Layer;
+            }
+
+            bool Matches(DressItem existing) =>
+                existing != null && (existing.Serial == item.Serial ||
+                    (item.Layer != (byte)Layer.Invalid && existing.Layer == item.Layer));
+
+            int index = Items.FindIndex(Matches);
+            if (index < 0)
+            {
+                Items.Add(item);
+                return true;
+            }
+
+            // Keep the slot's position in the preset and clear any duplicate assignments from older saves.
+            bool changed = Items[index].Serial != item.Serial || Items[index].Layer != item.Layer;
+            if (changed)
+                Items[index] = item;
+
+            for (int i = Items.Count - 1; i > index; i--)
+            {
+                if (Matches(Items[i]))
+                {
+                    Items.RemoveAt(i);
+                    changed = true;
+                }
+            }
+
+            return changed;
+        }
 
         public bool Contains(uint serial) => Items?.Any(i => i != null && i.Serial == serial) ?? false;
     }

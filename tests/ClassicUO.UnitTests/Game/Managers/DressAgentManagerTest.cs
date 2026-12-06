@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using ClassicUO.Game.Data;
 using ClassicUO.Game.Managers;
 using FluentAssertions;
 using Xunit;
@@ -152,6 +153,46 @@ namespace ClassicUO.UnitTests.Game.Managers
             config.Items[0].Should().Be(item1);
             config.Items[1].Should().Be(item2);
             config.Items[2].Should().Be(item3);
+        }
+
+        [Fact]
+        public void SettingAnItemReplacesTheOccupiedSlotInPlace()
+        {
+            var original = new DressItem { Serial = 100, Layer = (byte)Layer.Helmet };
+            var gloves = new DressItem { Serial = 200, Layer = (byte)Layer.Gloves };
+            var replacement = new DressItem { Serial = 300, Layer = (byte)Layer.Helmet };
+            var config = new DressConfig { Items = [original, gloves] };
+
+            config.SetItem(replacement).Should().BeTrue();
+
+            config.Items.Should().Equal(replacement, gloves);
+        }
+
+        [Fact]
+        public void ReselectingAnItemClearsOlderDuplicatesForItsSlot()
+        {
+            var original = new DressItem { Serial = 100, Layer = (byte)Layer.OneHanded };
+            var selected = new DressItem { Serial = 200, Layer = (byte)Layer.OneHanded };
+            var otherHand = new DressItem { Serial = 300, Layer = (byte)Layer.TwoHanded };
+            var config = new DressConfig { Items = [original, otherHand, selected] };
+
+            config.SetItem(selected).Should().BeTrue();
+            config.Items.Should().Equal(selected, otherHand);
+            config.SetItem(selected).Should().BeFalse();
+        }
+
+        [Fact]
+        public void MissingLayerInformationDoesNotReplaceOtherItems()
+        {
+            var first = new DressItem { Serial = 100 };
+            var second = new DressItem { Serial = 200 };
+            var known = new DressItem { Serial = 300, Layer = (byte)Layer.Helmet };
+            var config = new DressConfig { Items = [first, known] };
+
+            config.SetItem(second).Should().BeTrue();
+            config.SetItem(new DressItem { Serial = known.Serial }).Should().BeFalse();
+
+            config.Items.Should().Equal(first, known, second);
         }
 
         [Fact]
