@@ -28,7 +28,7 @@ internal static class TargetCursor
         bool skinTarget = AutoSkinningManager.Instance.TryHandleCursor(world, cursorTarget, targetType, claimed);
         if (liveCursor && !claimed && !skinTarget && world.MageCraft.TryCursor(cursorTarget, targetType))
             return;
-        if (liveCursor && !claimed && !skinTarget && UIManager.GetGump<RepairBagGump>()?.TryCursor(cursorTarget, targetType) == true)
+        if (liveCursor && !claimed && !skinTarget && UIManager.GetGump<RepairBagGump>()?.TryCursor(cursorTarget, targetType, cursorId) == true)
             return;
         if (liveCursor && !claimed && !skinTarget && Game.Managers.Trainer.PracticeTrainer.TryCursor(world, cursorTarget, targetType))
             return;

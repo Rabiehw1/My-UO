@@ -13,7 +13,12 @@ namespace ClassicUO.Game.Managers;
 internal sealed class RepairBagRun(World world)
 {
     internal enum Method { Unknown, Blacksmithing, Tailoring, Carpentry }
-    private enum Step { Idle, Next, InBackpack, GearTarget, MaterialTarget, Result, Returned }
+    private enum Step { Idle, Next, InBackpack, GearTarget, MaterialTarget, Result, ReturnGear, Returned }
+    private const int MoveSettleMs = 850;
+    private const int TargetSettleMs = 1250;
+    private const int RepairSettleMs = 1000;
+    private const int StepTimeoutMs = 15000;
+
     internal readonly record struct Order(uint Serial, uint Container, int X, int Y, Method Method);
 
     // Base art names avoid routing an enchanted name containing an unrelated material or weapon word.
@@ -36,7 +41,8 @@ internal sealed class RepairBagRun(World world)
     private Order _order;
     private Step _step;
     private uint _root, _tool;
-    private long _deadline, _nextPropertyRequest;
+    private long _deadline, _nextPropertyRequest, _notBefore;
+    private uint? _repairCursor;
     private int _total, _repaired;
     private string? _failure;
 
@@ -198,7 +204,7 @@ internal sealed class RepairBagRun(World world)
         _repaired = 0;
         _failure = null;
         Status = $"Repairing {_total} item(s)…";
-        _step = Step.Next;
+        WaitFor(Step.Next, Environment.TickCount64);
         return true;
     }
 
@@ -215,10 +221,11 @@ internal sealed class RepairBagRun(World world)
         switch (_step)
         {
             case Step.Next:
-                BeginNext(pack, now);
+                if (now >= _notBefore)
+                    BeginNext(pack, now);
                 break;
             case Step.InBackpack:
-                if (item?.Container == pack.Serial)
+                if (item?.Container == pack.Serial && now >= _notBefore)
                 {
                     if (TrainerSkillUser.CursorBusy(world))
                         ReturnItem("A targeting cursor was already active.", now);
@@ -228,7 +235,7 @@ internal sealed class RepairBagRun(World world)
                         ReturnItem("The repair tool is no longer available.", now);
                     else
                     {
-                        WaitFor(Step.GearTarget, now);
+                        WaitFor(Step.GearTarget, now, TargetSettleMs);
                         GameActions.DoubleClick(world, _tool, ignoreQueue: true);
                     }
                 }
@@ -238,10 +245,17 @@ internal sealed class RepairBagRun(World world)
             case Step.GearTarget:
             case Step.MaterialTarget:
                 if (now >= _deadline)
-                    ReturnItem("The shard did not complete the targeting sequence.", now);
+                {
+                    string missingCursor = _step == Step.GearTarget ? "Gear target did not open." : "Material target did not open.";
+                    if (_repairCursor is uint id && world.TargetManager.IsCurrentServerCursor(id))
+                        world.TargetManager.CancelTarget(preserveAutoTarget: true);
+                    ReturnItem(missingCursor, now);
+                }
+                else if (_repairCursor is uint cursorId && now >= _notBefore)
+                    AnswerCursor(cursorId, pack, now);
                 break;
             case Step.Result:
-                if (item?.Container == pack.Serial && WorldDurability(item) is { Max: > 0 } durability && durability.Current >= durability.Max)
+                if (now >= _notBefore && item?.Container == pack.Serial && WorldDurability(item) is { Max: > 0 } durability && durability.Current >= durability.Max)
                 {
                     _repaired++;
                     ReturnItem(null, now);
@@ -254,13 +268,17 @@ internal sealed class RepairBagRun(World world)
                     _nextPropertyRequest = now + 700;
                 }
                 break;
+            case Step.ReturnGear:
+                if (now >= _notBefore)
+                    MoveBackToOriginalBag(now);
+                break;
             case Step.Returned:
-                if (item?.Container == _order.Container)
+                if (item?.Container == _order.Container && now >= _notBefore)
                 {
                     if (_failure != null)
                         Finish(_failure);
                     else
-                        _step = Step.Next;
+                        WaitFor(Step.Next, now);
                 }
                 else if (now >= _deadline)
                     Finish("Could not confirm the item returned to its original bag. Check your backpack.");
@@ -308,9 +326,9 @@ internal sealed class RepairBagRun(World world)
             return;
         }
 
-        Status = $"Repairing {_total - _queue.Count} of {_total} · {item.OPLName ?? item.Name ?? _order.Method.ToString()}";
+        Status = $"Repairing item {_total - _queue.Count} of {_total}…";
         GameActions.DropItem(item.Serial, 0xFFFF, 0xFFFF, 0, pack.Serial);
-        WaitFor(Step.InBackpack, now);
+        WaitFor(Step.InBackpack, now, MoveSettleMs);
     }
 
     private DurabilityInfo? WorldDurability(Item item) =>
@@ -318,46 +336,67 @@ internal sealed class RepairBagRun(World world)
             ? DurabilityManager.ParseDurability(item.Serial, item.Container, data)
             : null;
 
-    internal bool TryCursor(CursorTarget cursor, TargetType type)
+    internal bool TryCursor(CursorTarget cursor, TargetType type, uint cursorId)
     {
-        long now = Environment.TickCount64;
-        if ((_step is not (Step.GearTarget or Step.MaterialTarget)) || now >= _deadline ||
-            type == TargetType.Harmful || !TargetManager.IsLiveServerCursor(cursor, type) ||
-            world.Player?.Backpack is not { } pack || world.Items.Get(_order.Serial) is not { } item ||
-            item.Container != pack.Serial)
+        if (_step is not (Step.GearTarget or Step.MaterialTarget) || _repairCursor.HasValue ||
+            Environment.TickCount64 >= _deadline || type == TargetType.Harmful ||
+            !TargetManager.IsLiveServerCursor(cursor, type))
             return false;
+
+        _repairCursor = cursorId;
+        return true;
+    }
+
+    private void AnswerCursor(uint cursorId, Item pack, long now)
+    {
+        if (!world.TargetManager.IsCurrentServerCursor(cursorId))
+        {
+            ReturnItem("Repair targeting was interrupted.", now);
+            return;
+        }
+
+        if (world.Items.Get(_order.Serial) is not { } item || item.Container != pack.Serial)
+        {
+            world.TargetManager.CancelTarget(preserveAutoTarget: true);
+            Finish("The item moved before it could be repaired.");
+            return;
+        }
 
         if (_order.Method == Method.Blacksmithing && !HasNearbyAnvil())
         {
             world.TargetManager.CancelTarget(preserveAutoTarget: true);
             ReturnItem("Stand next to an anvil for blacksmith repairs.", now);
-            return true;
+            return;
         }
 
         if (FindSupply(_order.Method, tool: false) is not { } material)
         {
             world.TargetManager.CancelTarget(preserveAutoTarget: true);
             ReturnItem("The repair material is no longer available.", now);
-            return true;
+            return;
         }
 
         if (_step == Step.GearTarget)
         {
-            WaitFor(Step.MaterialTarget, now);
+            WaitFor(Step.MaterialTarget, now, TargetSettleMs);
             world.TargetManager.Target(_order.Serial);
         }
         else
         {
-            WaitFor(Step.Result, now);
-            _nextPropertyRequest = now + 400;
+            WaitFor(Step.Result, now, RepairSettleMs);
+            _nextPropertyRequest = now + 700;
             world.TargetManager.Target(material.Serial);
         }
-        return true;
     }
 
     private void ReturnItem(string? failure, long now)
     {
         _failure = failure;
+        WaitFor(Step.ReturnGear, now, MoveSettleMs);
+    }
+
+    private void MoveBackToOriginalBag(long now)
+    {
         if (world.Player.Backpack is not { } pack || world.Items.Get(_order.Serial) is not { } item ||
             world.Items.Get(_order.Container) is not { IsDestroyed: false } original ||
             !IsInside(world, original, pack.Serial) || (_order.Container != _root && !IsInside(world, original, _root)) ||
@@ -368,13 +407,15 @@ internal sealed class RepairBagRun(World world)
         }
 
         GameActions.DropItem(item.Serial, _order.X, _order.Y, 0, _order.Container);
-        WaitFor(Step.Returned, now);
+        WaitFor(Step.Returned, now, MoveSettleMs);
     }
 
-    private void WaitFor(Step step, long now)
+    private void WaitFor(Step step, long now, int settleMs = 0)
     {
         _step = step;
-        _deadline = now + 10000;
+        _repairCursor = null;
+        _notBefore = now + settleMs;
+        _deadline = _notBefore + StepTimeoutMs;
     }
 
     private void Finish(string? reason)

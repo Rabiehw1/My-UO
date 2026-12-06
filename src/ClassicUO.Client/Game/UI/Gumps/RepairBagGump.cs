@@ -19,8 +19,8 @@ internal sealed class RepairBagGump : Gump
     private const int PanelWidth = 552;
     private const int PanelHeight = 540;
     private const int ContentWidth = PanelWidth - 32;
-    private const int ToolY = 85;
-    private const int BannerY = 122;
+    private const int ToolY = 109;
+    private const int BannerY = 156;
     private const int FooterY = 486;
     private static readonly Color Bronze = new(139, 103, 55);
     private static readonly Color Cream = new(242, 220, 183);
@@ -79,7 +79,7 @@ internal sealed class RepairBagGump : Gump
         _liveShard = MageCraftMenu.IsOmegaLive(world.ServerName, ProfileManager.CurrentProfile?.ServerName,
             Settings.GlobalSettings.LastServerName, Settings.GlobalSettings.IP);
         _status = Add(Caption(_liveShard ? "Select a bag in your backpack." : "Repair Bag is available on Omega live.",
-            16, 57, ContentWidth, 16, center: true));
+            16, 56, ContentWidth, 15, center: true, wrap: true));
 
         _banner = Add(new DataBox(16, BannerY, ContentWidth, 0));
         _scroll = Add(new ModernScrollArea(16, BannerY, ContentWidth, FooterY - BannerY)
@@ -95,9 +95,10 @@ internal sealed class RepairBagGump : Gump
         AddToolButton(RepairBagRun.Method.Blacksmithing, "Choose Hammer", 16);
         AddToolButton(RepairBagRun.Method.Tailoring, "Choose Sewing Kit", 192);
         AddToolButton(RepairBagRun.Method.Carpentry, "Choose Carpentry Tool", 368);
-        _close = Add(new PanelButton(PanelWidth - 40, 10, 28, 27, "×", Dispose));
+        _close = Add(new PanelButton(PanelWidth - 40, 10, 28, 27, "X", Dispose));
         Add(Fill(16, FooterY, ContentWidth, 1, Bronze));
         _select = Add(new PanelButton(16, FooterY + 10, 138, 32, "Select Bag", SelectBag) { IsEnabled = _liveShard });
+        _select.SetTooltip("Target a bag inside your backpack. Repair Bag checks that bag and its sub-bags for damaged gear.");
         _automatic = Add(new PanelButton(200, FooterY + 10, 152, 32, "Auto Tools", () =>
         {
             _run.UseAutomaticTools();
@@ -114,7 +115,7 @@ internal sealed class RepairBagGump : Gump
 
     private void AddToolButton(RepairBagRun.Method method, string label, int x)
     {
-        var button = Add(new PanelButton(x, ToolY, 168, 28, label, () => PickTool(method))
+        var button = Add(new PanelButton(x, ToolY, 168, 37, label, () => PickTool(method), fontSize: 14)
             { IsEnabled = _liveShard });
         button.SetTooltip($"Target the {RepairBagRun.ToolName(method)} you want to use.");
         _toolButtons.Add(method, button);
@@ -158,7 +159,7 @@ internal sealed class RepairBagGump : Gump
         });
     }
 
-    internal bool TryCursor(CursorTarget cursor, TargetType type) => _run.TryCursor(cursor, type);
+    internal bool TryCursor(CursorTarget cursor, TargetType type, uint cursorId) => _run.TryCursor(cursor, type, cursorId);
 
     private void StartRepair()
     {
@@ -520,13 +521,13 @@ internal sealed class RepairBagGump : Gump
         public Color? Background { get; set; }
 
         internal PanelButton(int x, int y, int width, int height, string text, Action click,
-            Color? background = null, bool leftAligned = false)
+            Color? background = null, bool leftAligned = false, int? fontSize = null)
         {
             (X, Y, Width, Height) = (x, y, width, height);
             AcceptMouseInput = true;
             WantUpdateSize = false;
             Background = background;
-            _label = Caption(text, leftAligned ? 12 : 4, 0, width - (leftAligned ? 16 : 8), height < 28 ? 13 : 16, center: !leftAligned);
+            _label = Caption(text, leftAligned ? 12 : 4, 0, width - (leftAligned ? 16 : 8), fontSize ?? (height < 28 ? 13 : 16), center: !leftAligned, wrap: true);
             _label.Y = Math.Max(0, (height - _label.Height) / 2);
             Add(_label);
             MouseUp += (_, args) =>

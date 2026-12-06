@@ -253,6 +253,9 @@ namespace ClassicUO.Game.Managers
         internal static bool IsBeneficialObjectCursor(CursorTarget cursor, TargetType type) =>
             cursor == CursorTarget.Object && type is TargetType.Neutral or TargetType.Beneficial;
 
+        internal bool IsCurrentServerCursor(uint cursorId) =>
+            IsTargeting && _targetCursorId == cursorId && IsLiveServerCursor(TargetingState, TargetingType);
+
         internal bool HasBeneficialObjectCursor => IsTargeting && IsBeneficialObjectCursor(TargetingState, TargetingType);
 
         private void ClearTargetingWithoutTargetCancelPacket()
