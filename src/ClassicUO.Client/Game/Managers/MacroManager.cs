@@ -39,6 +39,7 @@ namespace ClassicUO.Game.Managers
         /// double-tap.
         /// </remarks>
         private const long ACTIVE_MIN_HOLD_MS = 180;
+        private const string MageCraftArtworkMigrated = "magecraftartworkmigrated";
 
         private readonly uint[] _itemsInHand = new uint[2];
         private MacroObject _lastMacro;
@@ -115,7 +116,7 @@ namespace ClassicUO.Game.Managers
 
                 Clear();
                 CreateDefaultMacros();
-                EnsureClientCommandMacro("Mage Craft", "magecraft");
+                EnsureClientCommandMacro("Mage Craft", "magecraft", Macro.MAGE_CRAFT_GRAPHIC);
                 EnsureClientCommandMacro("Repair Bag", "repairbag", Macro.REPAIR_BAG_GRAPHIC);
                 Save();
 
@@ -150,22 +151,37 @@ namespace ClassicUO.Game.Managers
                 }
             }
 
-            bool addedMageCraft = EnsureClientCommandMacro("Mage Craft", "magecraft");
+            bool changedMageCraft = EnsureClientCommandMacro("Mage Craft", "magecraft", Macro.MAGE_CRAFT_GRAPHIC,
+                upgradePlainButton: root?.GetAttribute(MageCraftArtworkMigrated) != "true");
             bool addedRepairBag = EnsureClientCommandMacro("Repair Bag", "repairbag", Macro.REPAIR_BAG_GRAPHIC);
-            if (addedMageCraft || addedRepairBag)
+            if (changedMageCraft || addedRepairBag)
                 Save();
         }
 
-        private bool EnsureClientCommandMacro(string name, string command, int? graphic = null)
+        private bool EnsureClientCommandMacro(string name, string command, int graphic, bool upgradePlainButton = false)
         {
-            if (GetAllMacros().Any(macro => string.Equals(macro.Name, name, StringComparison.OrdinalIgnoreCase)))
-                return false;
+            Macro existing = GetAllMacros().FirstOrDefault(macro => string.Equals(macro.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+                return upgradePlainButton && TryApplyDefaultCommandArtwork(existing, command, graphic);
 
             PushToBack(new Macro(name)
             {
                 Graphic = graphic,
                 Items = new MacroObjectString(MacroType.ClientCommand, MacroSubType.MSC_NONE, command)
             });
+            return true;
+        }
+
+        internal static bool TryApplyDefaultCommandArtwork(Macro macro, string command, int graphic)
+        {
+            if (macro.Items is not MacroObjectString { Code: MacroType.ClientCommand, Next: null } action ||
+                !string.Equals(action.Text, command, StringComparison.OrdinalIgnoreCase) ||
+                macro.Graphic.HasValue || macro.ActiveGraphic.HasValue || macro.Hue != 0 || macro.ActiveHue.HasValue ||
+                macro.Label != null || macro.ActiveLabel != null || macro.LabelHue != Macro.DEFAULT_LABEL_HUE ||
+                macro.ActiveLabelHue.HasValue || macro.LabelOpacity != Macro.FULL_OPACITY || macro.ActiveLabelOpacity.HasValue)
+                return false;
+
+            macro.Graphic = graphic;
             return true;
         }
 
@@ -195,6 +211,7 @@ namespace ClassicUO.Game.Managers
                 {
                     xml.WriteStartDocument(true);
                     xml.WriteStartElement("macros");
+                    xml.WriteAttributeString(MageCraftArtworkMigrated, "true");
 
                     foreach (Macro macro in list)
                     {

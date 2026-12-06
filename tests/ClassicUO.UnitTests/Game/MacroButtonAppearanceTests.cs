@@ -1,5 +1,6 @@
 using System.IO;
 using System.Xml;
+using ClassicUO.Common.Enums;
 using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI;
 using FluentAssertions;
@@ -292,6 +293,39 @@ public class MacroButtonAppearanceTests
     }
 
     #endregion
+
+    [Fact]
+    public void MageCraftDefaultArtworkUpgradesAPlainCommandButton()
+    {
+        var macro = new Macro("Mage Craft")
+        {
+            Items = new MacroObjectString(MacroType.ClientCommand, MacroSubType.MSC_NONE, "magecraft"),
+            Scale = 125
+        };
+
+        MacroManager.TryApplyDefaultCommandArtwork(macro, "magecraft", Macro.MAGE_CRAFT_GRAPHIC).Should().BeTrue();
+        Macro loaded = RoundTrip(macro);
+        loaded.Graphic.Should().Be(Macro.MAGE_CRAFT_GRAPHIC);
+        loaded.Scale.Should().Be(125);
+    }
+
+    [Theory]
+    [InlineData("magecraft", 0x1234, null)]
+    [InlineData("magecraft", null, "Custom label")]
+    [InlineData("anothercommand", null, null)]
+    public void MageCraftDefaultArtworkPreservesCustomButtons(string command, int? graphic, string label)
+    {
+        var macro = new Macro("Mage Craft")
+        {
+            Items = new MacroObjectString(MacroType.ClientCommand, MacroSubType.MSC_NONE, command),
+            Graphic = graphic,
+            Label = label
+        };
+
+        MacroManager.TryApplyDefaultCommandArtwork(macro, "magecraft", Macro.MAGE_CRAFT_GRAPHIC).Should().BeFalse();
+        macro.Graphic.Should().Be(graphic);
+        macro.Label.Should().Be(label);
+    }
 
     #region Helpers
 

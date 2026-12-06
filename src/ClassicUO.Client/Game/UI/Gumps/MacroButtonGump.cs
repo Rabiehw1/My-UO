@@ -95,6 +95,8 @@ namespace ClassicUO.Game.UI.Gumps
 
         public override GumpType GumpType => GumpType.MacroButton;
 
+        protected override bool RequiresModifierToCloseWhenAnchored => false;
+
         internal void RefreshAppearanceFromEditor(bool? previewActive)
         {
             _editorPreviewActive = previewActive;
@@ -268,7 +270,7 @@ namespace ClassicUO.Game.UI.Gumps
 
         public override void OnMouseUp(int x, int y, MouseButtonType button)
         {
-            base.OnMouseUp(x, y, MouseButtonType.Left);
+            base.OnMouseUp(x, y, button);
 
             Point offset = Mouse.LDragOffset;
 
