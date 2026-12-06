@@ -2264,18 +2264,23 @@ namespace ClassicUO.Game.Managers
                     break;
 
                 case MacroType.UsePotion:
-                    scantype = (ScanTypeObject)(macro.SubCode - MacroSubType.ConfusionBlastPotion);
+                {
+                    // Shard potions are saved by key; older macros by the numeric sub-type, mapped to the same list.
+                    ShardPotion shardPotion = macro is MacroObjectString potionChoice
+                        ? ShardPotionCatalog.Find(potionChoice.Text)
+                        : ShardPotionCatalog.FromLegacy(macro.SubCode);
 
-                    ushort start = (ushort)(0x0F06 + scantype);
+                    if (shardPotion == null)
+                        break;
 
-                    Item potion = _world.Player.FindItemByGraphic(start);
-
+                    Item potion = ShardPotionCatalog.FindOn(_world.Player, shardPotion);
                     if (potion != null)
-                    {
                         GameActions.DoubleClick(_world, potion);
-                    }
+                    else
+                        GameActions.Print(_world, TazLang.Get("macro_potion_missing", [shardPotion.Name]), 33);
 
                     break;
+                }
 
                 case MacroType.UseObject:
                     Item obj;
@@ -3513,6 +3518,10 @@ namespace ClassicUO.Game.Managers
         // Shard casts use the XML text field. A legacy client must not execute their numeric subcode.
         internal static MacroObjectString CreateShardSpellAction(string selection = "") =>
             new(MacroType.CastSpell, (MacroSubType)(-1), selection) { SubMenuType = 0 };
+
+        // Potions are saved by catalog key in the text field, like shard casts.
+        internal static MacroObjectString CreateShardPotionAction(string key = "") =>
+            new(MacroType.UsePotion, (MacroSubType)(-1), key) { SubMenuType = 0 };
 
         public static MacroLoopContainer CreateLoopContainer(int loopCount = 1, int delayBetweenIterations = 0)
         {

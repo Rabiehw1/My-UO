@@ -526,9 +526,12 @@ public static class MacrosTabContent
                 MacroType newType = _sortedMacroTypeValues[typeCombo.SelectedIndex.Value];
                 if (newType == capturedAction.Code) return;
 
-                MacroObject newAction = newType == MacroType.CastSpell
-                    ? Macro.CreateShardSpellAction()
-                    : Macro.Create(newType);
+                MacroObject newAction = newType switch
+                {
+                    MacroType.CastSpell => Macro.CreateShardSpellAction(),
+                    MacroType.UsePotion => Macro.CreateShardPotionAction(),
+                    _ => Macro.Create(newType)
+                };
                 onTypeReplace(newAction);
                 MarkDirty();
 
@@ -542,6 +545,10 @@ public static class MacrosTabContent
             if (capturedAction.Code == MacroType.CastSpell)
             {
                 AddSpellSelectors(row, capturedAction, onTypeReplace);
+            }
+            else if (capturedAction.Code == MacroType.UsePotion)
+            {
+                AddPotionSelector(row, capturedAction, onTypeReplace);
             }
             else if (capturedAction.SubMenuType == 1)
             {
@@ -625,6 +632,42 @@ public static class MacrosTabContent
 
             row.Widgets.Add(remove);
             return row;
+        }
+
+        void AddPotionSelector(Container row, MacroObject action, Action<MacroObject> replace)
+        {
+            ShardPotion? current = action is MacroObjectString saved
+                ? ShardPotionCatalog.Find(saved.Text)
+                : ShardPotionCatalog.FromLegacy(action.SubCode);
+
+            var picker = new ContainsLevenshteinComboBox
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                PlaceholderText = TazLang.Get("macrostab_select_potion")
+            };
+            MyraStyle.ApplySearchComboBoxPopupBorder(picker);
+
+            IReadOnlyList<ShardPotion> potions = ShardPotionCatalog.Potions;
+            for (int i = 0; i < potions.Count; i++)
+            {
+                picker.Items.Add(potions[i].Name);
+                if (potions[i] == current)
+                    picker.SelectedIndex = i;
+            }
+
+            picker.SelectedItemChanged += (_, _) =>
+            {
+                if (picker.SelectedIndex is not int index)
+                    return;
+
+                string key = potions[index].Key;
+                if (action is MacroObjectString choice)
+                    choice.Text = key;
+                else
+                    replace(Macro.CreateShardPotionAction(key));
+                MarkDirty();
+            };
+            row.Widgets.Add(picker);
         }
 
         void AddSpellSelectors(Container row, MacroObject action, Action<MacroObject> replace)
