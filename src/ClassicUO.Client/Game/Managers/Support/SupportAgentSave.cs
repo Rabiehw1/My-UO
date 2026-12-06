@@ -37,7 +37,13 @@ public enum SupportRole
     Emergency,
 
     /// <summary>Used only when the leader says the bless phrase; refused with a status while on cooldown.</summary>
-    Bless
+    Bless,
+
+    /// <summary>The helper's own mana is at or below the ability's <see cref="SupportAbility.ThresholdPercent" />.</summary>
+    LowMana,
+
+    /// <summary>The helper's own stamina is at or below the ability's <see cref="SupportAbility.ThresholdPercent" />.</summary>
+    LowStamina
 }
 
 /// <summary>How an ability is performed.</summary>
@@ -134,6 +140,10 @@ public sealed class SupportAbility
 
     /// <summary>Minimum time between two uses of this ability. For buffs, the recast interval.</summary>
     public int CooldownMs { get; set; }
+
+    /// <summary>Mana or stamina % at or below which a <see cref="SupportRole.LowMana" /> or
+    /// <see cref="SupportRole.LowStamina" /> ability is used.</summary>
+    public int ThresholdPercent { get; set; } = SupportClassPresets.DEFAULT_REFRESH_PERCENT;
 
     /// <returns>A copy safe to edit without touching the original.</returns>
     public SupportAbility Clone() => (SupportAbility)MemberwiseClone();

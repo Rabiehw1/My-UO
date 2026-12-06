@@ -359,6 +359,17 @@ internal static class SupportAgentTabContent
                 row.Widgets.Add(BuildAbilitySource(ability, settings, interaction, refresh));
             panel.Widgets.Add(row);
 
+            if (ability.Role is SupportRole.LowMana or SupportRole.LowStamina)
+            {
+                var threshold = Row();
+                threshold.Widgets.Add(Number(
+                    TazLang.Get(ability.Role == SupportRole.LowMana ? "supportagent_refresh_mana" : "supportagent_refresh_stamina"),
+                    ability.ThresholdPercent,
+                    v => ability.ThresholdPercent = Math.Clamp(v, 1, 99)
+                ));
+                panel.Widgets.Add(threshold);
+            }
+
             var timing = Row();
             timing.Widgets.Add(Number(TazLang.Get("supportagent_casttime"), ability.CastTimeMs, v => ability.CastTimeMs = Math.Max(0, v)));
             timing.Widgets.Add(Number(TazLang.Get("supportagent_recovery"), ability.RecoveryMs, v => ability.RecoveryMs = Math.Max(0, v)));

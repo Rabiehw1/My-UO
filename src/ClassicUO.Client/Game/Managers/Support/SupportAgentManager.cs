@@ -267,7 +267,7 @@ internal sealed class SupportAgentManager : IDisposable
         {
             BuildGroup(player, leader, settings);
             if (TryCure(player, settings, classSettings, leader, now) || TryHeal(player, settings, classSettings, leader, now, null)
-                || TryBuff(player, classSettings, leader, now))
+                || TryBuff(player, classSettings, leader, now) || TryRefresh(player, classSettings, leader, now))
                 return;
         }
 
@@ -500,7 +500,7 @@ internal sealed class SupportAgentManager : IDisposable
         bool waitingForSkinCursor = AutoSkinningManager.Instance.IsWaitingForCursor;
         foreach (SupportAbility ability in classSettings.Abilities)
         {
-            if (!ability.Enabled || ability.Role != role)
+            if (!ability.Enabled || ability.Role != role || !IsBelowThreshold(ability, player))
                 continue;
 
             // Direct bandage packets do not open a cursor, so a needed heal can still proceed.
@@ -538,6 +538,21 @@ internal sealed class SupportAgentManager : IDisposable
 
         return false;
     }
+
+    /// <summary>Drinks a mana or stamina potion when the helper's own bar is low; mana first.</summary>
+    private bool TryRefresh(PlayerMobile player, SupportClassSettings classSettings, Mobile? leader, long now) =>
+        TryUseRole(classSettings, SupportRole.LowMana, player, leader, player, now)
+        || TryUseRole(classSettings, SupportRole.LowStamina, player, leader, player, now);
+
+    /// <summary>Low-bar abilities wait until their bar reaches the ability's %; every other role always qualifies.</summary>
+    private static bool IsBelowThreshold(SupportAbility ability, PlayerMobile player) => ability.Role switch
+    {
+        SupportRole.LowMana => Percent(player.Mana, player.ManaMax) <= ability.ThresholdPercent,
+        SupportRole.LowStamina => Percent(player.Stamina, player.StaminaMax) <= ability.ThresholdPercent,
+        _ => true
+    };
+
+    private static int Percent(ushort value, ushort max) => max == 0 ? 100 : value * 100 / max;
 
     private void StartAbility(SupportAbility ability, Mobile? patient, long now)
     {
@@ -845,6 +860,10 @@ internal sealed class SupportAgentManager : IDisposable
                 break;
             case SupportRole.Bless:
                 _status.Show(TazLang.Get("supportagent_status_blessing", [name]), SupportStatus.HUE_BUFF);
+                break;
+            case SupportRole.LowMana:
+            case SupportRole.LowStamina:
+                _status.Show(ability.DisplayName, SupportStatus.HUE_BUFF);
                 break;
         }
     }

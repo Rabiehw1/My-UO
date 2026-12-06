@@ -102,7 +102,7 @@ internal sealed class SupportAbilityRunner
             // Item abilities use the exact item picked in the tab. Its serial is sent as is: the shard accepts it even
             // when the client hasn't been shown the container holding it.
             SupportActionType.UseItemAndGumpButton => ability.ItemSerial != 0,
-            SupportActionType.UseItem => ability.ItemSerial != 0 || TryFindItemByGraphicAndHue(ability, player),
+            SupportActionType.UseItem => HasItemToUse(ability, player),
             SupportActionType.CastShardSpell => ShardSpellCaster.Instance.GetBookSerial(ability.ShardBook) != 0
                                                 && !ShardSpellCaster.Instance.IsCasting,
             SupportActionType.Bandage => player.FindBandage(ProfileBandageGraphic()) != null,
@@ -289,6 +289,18 @@ internal sealed class SupportAbilityRunner
     /// For an item given by graphic and hue but not picked yet (e.g. Nagash's staff), looks in the helper's hands
     /// and backpack. A match is remembered by serial, so it is used directly from then on.
     /// </summary>
+    /// <summary>
+    /// The remembered item, or another of the same graphic and hue once it is gone (a used-up potion stack). A
+    /// remembered serial the client simply hasn't seen yet (inside an unopened bag) is still used as is.
+    /// </summary>
+    private bool HasItemToUse(SupportAbility ability, PlayerMobile player)
+    {
+        if (ability.ItemSerial != 0 && _world.Items.Get(ability.ItemSerial) is { IsDestroyed: false })
+            return true;
+
+        return TryFindItemByGraphicAndHue(ability, player) || ability.ItemSerial != 0;
+    }
+
     private static bool TryFindItemByGraphicAndHue(SupportAbility ability, PlayerMobile player)
     {
         if (ability.ItemGraphic == 0)

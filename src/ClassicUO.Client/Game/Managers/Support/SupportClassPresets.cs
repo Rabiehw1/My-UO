@@ -33,6 +33,18 @@ internal static class SupportClassPresets
     /// Angelic Aura the Holy Book's 4th.</summary>
     private const int ANTIDOTE_INDEX = 0;
 
+    /// <summary>Default mana or stamina % for the refresh potions.</summary>
+    internal const int DEFAULT_REFRESH_PERCENT = 30;
+
+    /// <summary>Grand Mage Refresh Elixir restores mana; every Refresh potion (plain, full, levelled) shares one
+    /// graphic and restores stamina. The shard's drink delay is a few seconds; 10 s also avoids wasting potions.</summary>
+    private const ushort MANA_REFRESH_GRAPHIC = 0x0EFC;
+
+    private const ushort MANA_REFRESH_HUE = 0x0486;
+    private const ushort STAMINA_REFRESH_GRAPHIC = 0x0F0B;
+    private const ushort STAMINA_REFRESH_HUE = 0;
+    private const int POTION_COOLDOWN_MS = 10000;
+
     private const int ANGELIC_AURA_INDEX = 3;
     private const int NATURES_TOUCH_INDEX = 7;
     internal const int SONG_OF_LIFE_INDEX = 6;
@@ -190,13 +202,36 @@ internal static class SupportClassPresets
     private static List<SupportAbility> CreateBladeSinger() =>
     [
         BookHeal("bladesinger.songoflife", "Song of Life", ShardSpellBook.Songs, SONG_OF_LIFE_INDEX, SupportTargetMode.None, 3000, 4000),
-        MagerySpell("bladesinger.heal", "Heal", HealthBarQuickActions.MageryHeal, SupportRole.Heal, 1000)
+        MagerySpell("bladesinger.heal", "Heal", HealthBarQuickActions.MageryHeal, SupportRole.Heal, 1000),
+        ManaRefresh("bladesinger.manarefresh"),
+        StaminaRefresh("bladesinger.staminarefresh")
     ];
 
     private static List<SupportAbility> CreatePaladin() =>
     [
-        BookHeal("paladin.angelicaura", "Angelic Aura", ShardSpellBook.Holy, ANGELIC_AURA_INDEX, SupportTargetMode.None, 2000, 750)
+        BookHeal("paladin.angelicaura", "Angelic Aura", ShardSpellBook.Holy, ANGELIC_AURA_INDEX, SupportTargetMode.None, 2000, 750),
+        ManaRefresh("paladin.manarefresh"),
+        StaminaRefresh("paladin.staminarefresh")
     ];
+
+    private static SupportAbility ManaRefresh(string id) =>
+        Potion(id, "Mana refresh potion", SupportRole.LowMana, MANA_REFRESH_GRAPHIC, MANA_REFRESH_HUE);
+
+    private static SupportAbility StaminaRefresh(string id) =>
+        Potion(id, "Stamina refresh potion", SupportRole.LowStamina, STAMINA_REFRESH_GRAPHIC, STAMINA_REFRESH_HUE);
+
+    private static SupportAbility Potion(string id, string name, SupportRole role, ushort graphic, ushort hue) => new()
+    {
+        Id = id,
+        Name = name,
+        Role = role,
+        Action = SupportActionType.UseItem,
+        Target = SupportTargetMode.None,
+        ItemGraphic = graphic,
+        ItemHue = hue,
+        CooldownMs = POTION_COOLDOWN_MS,
+        RecoveryMs = 500
+    };
 
     private static SupportAbility MagerySpell(string id, string name, int spellId, SupportRole role, int castTimeMs) => new()
     {
