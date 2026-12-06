@@ -2,6 +2,7 @@ using ClassicUO.Game;
 using ClassicUO.Game.Managers;
 using ClassicUO.Game.Managers.Support;
 using ClassicUO.IO;
+using ClassicUO.Game.UI.Gumps;
 
 namespace ClassicUO.Network.PacketHandlers;
 
@@ -26,6 +27,8 @@ internal static class TargetCursor
         bool claimed = partyTarget != 0 || autoTarget;
         bool skinTarget = AutoSkinningManager.Instance.TryHandleCursor(world, cursorTarget, targetType, claimed);
         if (liveCursor && !claimed && !skinTarget && world.MageCraft.TryCursor(cursorTarget, targetType))
+            return;
+        if (liveCursor && !claimed && !skinTarget && UIManager.GetGump<RepairBagGump>()?.TryCursor(cursorTarget, targetType) == true)
             return;
         if (liveCursor && !claimed && !skinTarget && Game.Managers.Trainer.PracticeTrainer.TryCursor(world, cursorTarget, targetType))
             return;

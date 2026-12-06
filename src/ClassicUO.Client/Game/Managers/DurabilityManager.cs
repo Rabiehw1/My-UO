@@ -189,7 +189,7 @@ namespace ClassicUO.Game.Managers
             && item.Container == durability.Owner
             && _equipLayers.Contains(item.Layer);
 
-        private static DurabilityInfo ParseDurability(uint itemSerial, uint owner, string data)
+        internal static DurabilityInfo ParseDurability(uint itemSerial, uint owner, string data)
         {
             MatchCollection matches = ResolveDurabilityRegex().Matches(data); // Matches e.g. "Durability 45 / 255"
 

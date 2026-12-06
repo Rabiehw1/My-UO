@@ -17,8 +17,9 @@ internal static class MacroButtonArt
     private static SpriteInfo _mainDress;
     private static SpriteInfo _getDressed;
     private static SpriteInfo _mageCraft;
+    private static SpriteInfo _repairBag;
 
-    internal static bool IncludesCaption(int? graphic) => graphic is Macro.MAIN_DRESS_GRAPHIC or Macro.GET_DRESSED_GRAPHIC or Macro.MAGE_CRAFT_GRAPHIC;
+    internal static bool IncludesCaption(int? graphic) => graphic is Macro.MAIN_DRESS_GRAPHIC or Macro.GET_DRESSED_GRAPHIC or Macro.MAGE_CRAFT_GRAPHIC or Macro.REPAIR_BAG_GRAPHIC;
 
     internal static Point DisplaySize(int graphic, SpriteInfo sprite) =>
         IncludesCaption(graphic) ? new Point(182, 60) : new Point(sprite.UV.Width, sprite.UV.Height);
@@ -39,6 +40,7 @@ internal static class MacroButtonArt
             Macro.MAIN_DRESS_GRAPHIC => GetEmbeddedSprite(MainDressResource, ref _mainDress),
             Macro.GET_DRESSED_GRAPHIC => GetEmbeddedSprite(GetDressedResource, ref _getDressed),
             Macro.MAGE_CRAFT_GRAPHIC => GetEmbeddedSprite(MageCraftResource, ref _mageCraft),
+            Macro.REPAIR_BAG_GRAPHIC => GetEmbeddedSprite("ClassicUO.Game.UI.Assets.RepairBag.png", ref _repairBag),
             >= 0 and <= ushort.MaxValue => Client.Game.UO.Gumps.GetGump((ushort)graphic),
             _ => SpriteInfo.Empty
         };

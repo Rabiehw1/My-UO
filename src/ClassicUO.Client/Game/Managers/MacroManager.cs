@@ -115,7 +115,8 @@ namespace ClassicUO.Game.Managers
 
                 Clear();
                 CreateDefaultMacros();
-                EnsureMageCraftMacro();
+                EnsureClientCommandMacro("Mage Craft", "magecraft");
+                EnsureClientCommandMacro("Repair Bag", "repairbag", Macro.REPAIR_BAG_GRAPHIC);
                 Save();
 
                 return;
@@ -149,19 +150,21 @@ namespace ClassicUO.Game.Managers
                 }
             }
 
-            if (EnsureMageCraftMacro())
+            bool addedMageCraft = EnsureClientCommandMacro("Mage Craft", "magecraft");
+            bool addedRepairBag = EnsureClientCommandMacro("Repair Bag", "repairbag", Macro.REPAIR_BAG_GRAPHIC);
+            if (addedMageCraft || addedRepairBag)
                 Save();
         }
 
-        private bool EnsureMageCraftMacro()
+        private bool EnsureClientCommandMacro(string name, string command, int? graphic = null)
         {
-            const string name = "Mage Craft";
             if (GetAllMacros().Any(macro => string.Equals(macro.Name, name, StringComparison.OrdinalIgnoreCase)))
                 return false;
 
             PushToBack(new Macro(name)
             {
-                Items = new MacroObjectString(MacroType.ClientCommand, MacroSubType.MSC_NONE, "magecraft")
+                Graphic = graphic,
+                Items = new MacroObjectString(MacroType.ClientCommand, MacroSubType.MSC_NONE, command)
             });
             return true;
         }
@@ -3016,6 +3019,8 @@ namespace ClassicUO.Game.Managers
         private const string GET_DRESSED_GRAPHIC_KEY = "get-dressed";
         internal const int MAGE_CRAFT_GRAPHIC = GET_DRESSED_GRAPHIC + 1;
         private const string MAGE_CRAFT_GRAPHIC_KEY = "mage-craft";
+        internal const int REPAIR_BAG_GRAPHIC = MAGE_CRAFT_GRAPHIC + 1;
+        private const string REPAIR_BAG_GRAPHIC_KEY = "repair-bag";
         private const string MAIN_DRESS_GRAPHIC_KEY = "main-dress";
 
         /// <summary>
@@ -3073,6 +3078,7 @@ namespace ClassicUO.Game.Managers
             MAIN_DRESS_GRAPHIC => MAIN_DRESS_GRAPHIC_KEY,
             GET_DRESSED_GRAPHIC => GET_DRESSED_GRAPHIC_KEY,
             MAGE_CRAFT_GRAPHIC => MAGE_CRAFT_GRAPHIC_KEY,
+            REPAIR_BAG_GRAPHIC => REPAIR_BAG_GRAPHIC_KEY,
             _ => graphic?.ToString() ?? string.Empty
         };
 
@@ -3086,6 +3092,9 @@ namespace ClassicUO.Game.Managers
 
             if (value == MAGE_CRAFT_GRAPHIC_KEY)
                 return MAGE_CRAFT_GRAPHIC;
+
+            if (value == REPAIR_BAG_GRAPHIC_KEY)
+                return REPAIR_BAG_GRAPHIC;
 
             return ushort.TryParse(value, out ushort graphic) ? graphic : null;
         }
