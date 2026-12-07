@@ -28,6 +28,7 @@ internal static class UpdateInstaller
     public const string BACKUP_SUFFIX = ".update-old";
 
     private const int DOWNLOAD_BUFFER_SIZE = 81920;
+    private const string RecoveryDirectory = ".update-recovery";
     private const string PendingUpdateMarker = ".update-in-progress";
     private static readonly TimeSpan DownloadIdleTimeout = TimeSpan.FromSeconds(60);
 
@@ -84,15 +85,135 @@ internal static class UpdateInstaller
                 && installed >= update.Version)
                 return;
 
-            // A process that dies during replacement leaves its backup files available for recovery.
+            RecoverPendingUpdate(installDirectory);
+            PrepareRecovery(extractedDirectory, installDirectory);
             File.WriteAllText(pendingMarker, update.Version.ToString());
-            ReplaceFiles(extractedDirectory, installDirectory);
-            File.Delete(pendingMarker);
+            try
+            {
+                ReplaceFiles(extractedDirectory, installDirectory);
+                File.Delete(pendingMarker);
+            }
+            catch
+            {
+                RecoverPendingUpdate(installDirectory);
+                throw;
+            }
+
+            TryDeleteDirectory(Path.Combine(installDirectory, RecoveryDirectory));
         }
         finally
         {
             TryDeleteDirectory(stagingDirectory);
         }
+    }
+
+    private static void PrepareRecovery(string source, string install)
+    {
+        string recovery = Path.Combine(install, RecoveryDirectory);
+        if (Directory.Exists(recovery))
+            Directory.Delete(recovery, recursive: true);
+
+        string backups = Path.Combine(recovery, "files");
+        Directory.CreateDirectory(backups);
+        var newFiles = new List<string>();
+
+        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            string relative = Path.GetRelativePath(source, file);
+            if (IsRecoveryPath(relative))
+                throw new InvalidDataException("Release contains reserved update paths.");
+
+            string target = Path.Combine(install, relative);
+            if (!File.Exists(target))
+                newFiles.Add(relative);
+            else if (!IsPreserved(relative))
+            {
+                string backup = Path.Combine(backups, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
+                File.Copy(target, backup);
+            }
+        }
+
+        File.WriteAllLines(Path.Combine(recovery, "new-files.txt"), newFiles);
+        File.WriteAllText(Path.Combine(recovery, "Restore.ps1"), """
+            $ErrorActionPreference = 'Stop'
+            $install = Split-Path -Parent $PSScriptRoot
+            $marker = Join-Path $install '.update-in-progress'
+            if (!(Test-Path -LiteralPath $marker)) { return }
+            $files = Join-Path $PSScriptRoot 'files'
+            foreach ($relative in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'new-files.txt')) {
+                $target = Join-Path $install $relative
+                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
+            }
+            Get-ChildItem -LiteralPath $files -File -Recurse -Force | ForEach-Object {
+                $target = Join-Path $install $_.FullName.Substring($files.Length + 1)
+                [System.IO.File]::Copy($_.FullName, $target, $true)
+            }
+            Remove-Item -LiteralPath $marker
+            """);
+        File.WriteAllText(Path.Combine(recovery, "restore.sh"), """
+            #!/bin/sh
+            set -eu
+            cd -- "$(dirname -- "$0")/.."
+            [ -f .update-in-progress ] || exit 0
+            while IFS= read -r file; do
+                rm -f -- "./$file"
+            done < .update-recovery/new-files.txt
+            cp -pR .update-recovery/files/. .
+            rm -- .update-in-progress
+            """);
+    }
+
+    private static bool IsRecoveryPath(string relative)
+    {
+        string top = relative.Split(Path.DirectorySeparatorChar)[0];
+        return top.Equals(RecoveryDirectory, StringComparison.OrdinalIgnoreCase)
+            || top.Equals(PendingUpdateMarker, StringComparison.OrdinalIgnoreCase)
+            || relative.EndsWith(BACKUP_SUFFIX, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool RecoverOnStartup(string install)
+    {
+        if (!File.Exists(Path.Combine(install, PendingUpdateMarker)))
+            return false;
+
+        using var lease = CrossProcessPathLock.TryAcquire(install, TimeSpan.FromSeconds(5))
+            ?? throw new IOException("An update is still in progress.");
+
+        return RecoverPendingUpdate(install);
+    }
+
+    private static bool RecoverPendingUpdate(string install)
+    {
+        string marker = Path.Combine(install, PendingUpdateMarker);
+        string recovery = Path.Combine(install, RecoveryDirectory);
+        string manifest = Path.Combine(recovery, "new-files.txt");
+        string backups = Path.Combine(recovery, "files");
+        if (!File.Exists(marker) || !File.Exists(manifest) || !Directory.Exists(backups))
+            return false;
+
+        foreach (string relative in File.ReadLines(manifest))
+        {
+            string target = Path.GetFullPath(relative, install);
+            if (Path.IsPathRooted(relative) || Path.GetRelativePath(install, target) != relative || IsRecoveryPath(relative))
+                throw new InvalidDataException("Invalid update recovery file path.");
+
+            if (File.Exists(target))
+                MoveAside(target);
+        }
+
+        foreach (string backup in Directory.EnumerateFiles(backups, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(install, Path.GetRelativePath(backups, backup));
+            if (File.Exists(target))
+                MoveAside(target);
+
+            File.Copy(backup, target);
+        }
+
+        File.Delete(marker);
+        TryDeleteDirectory(recovery);
+        return true;
     }
 
     /// <summary>

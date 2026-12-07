@@ -16,6 +16,8 @@ namespace ClassicUO.Game.Managers
         private StreamWriter _fileWriter;
         private bool _writerHasException;
 
+        internal static long LatestSequence { get; private set; }
+
         public static Deque<JournalEntry> Entries { get; } = new(Constants.MAX_JOURNAL_HISTORY_COUNT);
 
         public void Add(string text, ushort hue, string name, TextType type, bool isunicode = true, MessageType messageType = MessageType.Regular)
@@ -60,6 +62,7 @@ namespace ClassicUO.Game.Managers
                 entry.IsUnicode = true;
             }
 
+            entry.Sequence = ++LatestSequence;
             Entries.AddToBack(entry);
             EventSink.InvokeJournalEntryAdded(null, entry);
 
@@ -172,6 +175,7 @@ namespace ClassicUO.Game.Managers
 
     public class JournalEntry
     {
+        internal long Sequence { get; set; }
         public byte Font;
         public ushort Hue;
 

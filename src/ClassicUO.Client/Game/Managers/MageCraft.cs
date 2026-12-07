@@ -148,7 +148,7 @@ internal sealed class MageCraft(World world)
             _pendingMenu = null;
             if (_pendingButton == 0)
             {
-                Skip("The shard no longer offers this potion in the crafting menu.");
+                Skip("The shard no longer offers this potion in the crafting menu.", tryNextRecipe: true);
                 if (!gump.IsDisposed)
                     gump.OnButtonClick(0);
                 return;
@@ -245,7 +245,7 @@ internal sealed class MageCraft(World world)
             return;
         }
 
-        var supplies = world.Items.Values.Where(InPack).ToArray();
+        var supplies = BackpackItems(world.Player?.Backpack).ToArray();
         var tool = scroll ? world.Items.Get(bookSerial) : FindPotionTool(recipe.Tool);
         string starterName = MageCraftRecipes.StarterFor(recipe, _liveOmega);
         var dependencies = MageCraftRecipes.PotionIngredients(recipe);
@@ -621,7 +621,7 @@ internal sealed class MageCraft(World world)
         {
             if (confirmedSharedMenu)
             {
-                Skip("The shard no longer offers this potion in the crafting menu.");
+                Skip("The shard no longer offers this potion in the crafting menu.", tryNextRecipe: true);
                 if (gray)
                     AsyncNetClient.Socket.Send_GrayMenuResponse(serial, id, 0);
                 else
@@ -708,10 +708,10 @@ internal sealed class MageCraft(World world)
     private int CountNewOutput()
     {
         int produced = 0;
-        foreach (var item in world.Items.Values)
+        foreach (var item in BackpackItems(world.Player?.Backpack))
         {
             int added = Math.Max(1, (int)item.Amount) - _inventory.GetValueOrDefault(item.Serial);
-            if (added <= 0 || !InPack(item))
+            if (added <= 0)
                 continue;
             bool matchesType = _outputGraphic != 0 && (IsLiveRefreshElixir
                 ? MatchesItemType(item, _outputGraphic, _outputHue)
@@ -738,6 +738,24 @@ internal sealed class MageCraft(World world)
 
     private static bool MatchesItemType(Item item, ushort graphic, ushort hue) =>
         item.OriginalGraphic == graphic && ((item.ReceivedHue ?? item.OriginalHue ?? item.Hue) & 0x3FFF) == hue;
+
+    private IEnumerable<Item> BackpackItems(Item? container, int depth = 0)
+    {
+        if (container is null || depth >= 32)
+            yield break;
+
+        for (var child = container.Items; child != null; child = child.Next)
+        {
+            if (child is not Item { IsDestroyed: false } item || item.Container != container.Serial)
+                continue;
+
+            if (_liveOmega || InPack(item))
+                yield return item;
+
+            foreach (Item nested in BackpackItems(item, depth + 1))
+                yield return nested;
+        }
+    }
 
     private bool InPack(Item item)
     {
@@ -794,7 +812,7 @@ internal sealed class MageCraft(World world)
         }
     }
 
-    private void Skip(string reason)
+    private void Skip(string reason, bool tryNextRecipe = false)
     {
         string issue = _suspendedOrders.Count == 0 ? $"{_recipe!.Name}: {reason}"
             : $"{_suspendedOrders.Last().Recipe.Name}: Could not make {_recipe!.Name}. {reason}";
@@ -802,7 +820,7 @@ internal sealed class MageCraft(World world)
         if (_training)
         {
             _lastIssue ??= issue;
-            if (_trainingToolUsed)
+            if (_trainingToolUsed && !tryNextRecipe)
                 _orders.Clear();
         }
         else

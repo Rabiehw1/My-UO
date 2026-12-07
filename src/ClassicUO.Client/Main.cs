@@ -42,6 +42,15 @@ namespace ClassicUO
 
         public static void Boot(UnmanagedAssistantHost pluginHost, string[] args)
         {
+            if (pluginHost == null && Game.Managers.Updates.UpdateInstaller.RecoverOnStartup(CUOEnviroment.ExecutablePath))
+            {
+                var restart = ClientProcess.CreateStartInfo();
+                foreach (string arg in args)
+                    restart.ArgumentList.Add(arg);
+                System.Diagnostics.Process.Start(restart);
+                return;
+            }
+
             CopyRequiredLibs();
             CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
             TazLang.Load();

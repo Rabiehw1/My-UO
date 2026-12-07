@@ -20,6 +20,8 @@ namespace ClassicUO.Game.Managers
         }
 
         public bool IsRunning => _server?.IsRunning ?? false;
+        public string BrowserUrl => _server is { IsRunning: true } server ? server.BrowserUrl : null;
+
         public int Port => _server?.Port ?? 8088;
 
         public async Task<bool> Start(int? port = null)

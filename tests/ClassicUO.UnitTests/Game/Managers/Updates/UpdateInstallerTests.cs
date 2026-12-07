@@ -29,6 +29,24 @@ public sealed class UpdateInstallerTests : IDisposable
     }
 
     [Fact]
+    public void RecoverOnStartup_RestoresReplacedFilesAndRemovesNewFiles()
+    {
+        Write(_install, "program.dll", "partial");
+        Write(_install, "new.dll", "new");
+        Write(_install, "settings.json", "player settings");
+        Write(_install, ".update-in-progress", "30.0.0");
+        Write(_install, Path.Combine(".update-recovery", "new-files.txt"), "new.dll");
+        Write(_install, Path.Combine(".update-recovery", "files", "program.dll"), "previous");
+
+        UpdateInstaller.RecoverOnStartup(_install).Should().BeTrue();
+
+        Read(_install, "program.dll").Should().Be("previous");
+        Read(_install, "settings.json").Should().Be("player settings");
+        File.Exists(Path.Combine(_install, "new.dll")).Should().BeFalse();
+        UpdateInstaller.RecoverOnStartup(_install).Should().BeFalse();
+    }
+
+    [Fact]
     public void ReplaceFiles_ExistingProgramFile_IsReplacedAndOldCopyKeptAsBackup()
     {
         Write(_install, "LordBritishKW.dll", "old");

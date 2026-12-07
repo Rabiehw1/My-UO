@@ -453,7 +453,7 @@ internal sealed class DesktopAgentsWindow
         SDL_WindowFlags flags = SDL_GetWindowFlags(_window);
         bool minimized = (flags & SDL_WindowFlags.SDL_WINDOW_MINIMIZED) != 0;
         ulong now = SDL_GetTicks();
-        if (!minimized && now < _nextFrame)
+        if (!minimized && now < _nextFrame && _events.IsEmpty)
             return;
 
         if (minimized)
@@ -490,7 +490,7 @@ internal sealed class DesktopAgentsWindow
 
         EnsureFrame(device, width, height);
         bool focused = (flags & (SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS | SDL_WindowFlags.SDL_WINDOW_MOUSE_FOCUS)) != 0;
-        _nextFrame = now + (!_events.IsEmpty ? 16UL : focused ? 33UL : 200UL);
+        _nextFrame = now + (!_events.IsEmpty ? 16UL : focused ? 100UL : 200UL);
 
         RenderTargetBinding[] previousTargets = device.GetRenderTargets();
         Viewport previousViewport = device.Viewport;
@@ -507,6 +507,7 @@ internal sealed class DesktopAgentsWindow
             MyraEnvironment.DownKeysGetter = GetKeys;
             device.SetRenderTarget(_frame);
 
+            bool renderedLastEvent = false;
             for (int i = 0; i < 128 && _events.TryDequeue(out var item); i++)
             {
                 if (!ApplyWindowEvent((SDL_EventType)item.Event.type))
@@ -515,11 +516,12 @@ internal sealed class DesktopAgentsWindow
                     break;
                 }
 
-                if (ApplyInput(item.Event, item.Text))
+                renderedLastEvent = ApplyInput(item.Event, item.Text);
+                if (renderedLastEvent)
                     RenderDesktop(device);
             }
 
-            if (!closeRequested)
+            if (!closeRequested && !renderedLastEvent)
                 RenderDesktop(device);
         }
         finally

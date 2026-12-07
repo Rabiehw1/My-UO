@@ -3,13 +3,26 @@ using System.Buffers;
 using System.Text;
 using ClassicUO.Game;
 using ClassicUO.IO;
-using ClassicUO.Utility;
+using System.IO;
+using System.IO.Compression;
 using ClassicUO.Utility.Logging;
 
 namespace ClassicUO.Network.PacketHandlers;
 
 internal static class OpenCompressedGump
 {
+    private const int MaxDecodedBytes = 1024 * 1024;
+    private const int MaxLines = 8192;
+
+    private static void Decode(ReadOnlySpan<byte> input, Span<byte> output)
+    {
+        using var source = new MemoryStream(input.ToArray(), writable: false);
+        using var stream = new ZLibStream(source, CompressionMode.Decompress);
+        stream.ReadExactly(output);
+        if (stream.ReadByte() != -1)
+            throw new InvalidDataException("Incorrect decompressed gump length.");
+    }
+
     public static void Receive(World world, ref StackDataReader p)
     {
         uint sender = p.ReadUInt32BE();
@@ -30,7 +43,7 @@ internal static class OpenCompressedGump
         uint layoutCompressedLen = layoutCompressedRaw - 4;
         int layoutDecompressedLen = (int)p.ReadUInt32BE();
 
-        if (layoutDecompressedLen < 1)
+        if (layoutDecompressedLen is < 1 or > MaxDecodedBytes || layoutCompressedLen > (uint)p.Remaining)
         {
             Log.Error("[Initial]A bad compressed gump packet was received. Unable to process.");
             return;
@@ -41,14 +54,7 @@ internal static class OpenCompressedGump
 
         try
         {
-            ZLib.ZLibError res = ZLib.Decompress(p.Buffer.Slice(p.Position, (int)layoutCompressedLen),
-                    layoutBuffer.AsSpan(0, layoutDecompressedLen));
-            if (res != ZLib.ZLibError.Ok && res != ZLib.ZLibError.BufferError)
-            {
-                Log.Error("Failed to decompress gump layout.");
-                return;
-            }
-
+            Decode(p.Buffer.Slice(p.Position, (int)layoutCompressedLen), layoutBuffer.AsSpan(0, layoutDecompressedLen));
             layout = Encoding.UTF8.GetString(layoutBuffer.AsSpan(0, layoutDecompressedLen));
         }
         catch (Exception ex)
@@ -82,7 +88,7 @@ internal static class OpenCompressedGump
                 uint linesCompressedLen = linesCompressedRaw - 4;
                 int linesDecompressedLen = (int)p.ReadUInt32BE();
 
-                if (linesDecompressedLen < 1)
+                if (linesDecompressedLen is < 1 or > MaxDecodedBytes || linesCompressedLen > (uint)p.Remaining)
                 {
                     Log.Error("A bad compressed gump packet was received. Unable to process.");
                     return;
@@ -93,7 +99,7 @@ internal static class OpenCompressedGump
                 // size. Without this guard a corrupt/garbage line count would throw an
                 // OverflowException (or OutOfMemoryException) on the array allocation below and
                 // crash the client.
-                if (linesNum > (uint)(linesDecompressedLen / 2))
+                if (linesNum > MaxLines || linesNum > (uint)(linesDecompressedLen / 2))
                 {
                     Log.Error("A bad compressed gump packet was received (invalid line count). Unable to process.");
                     return;
@@ -104,12 +110,7 @@ internal static class OpenCompressedGump
 
                 try
                 {
-                    if (ZLib.Decompress(p.Buffer.Slice(p.Position, (int)linesCompressedLen),
-                            linesBuffer.AsSpan(0, linesDecompressedLen)) != ZLib.ZLibError.Ok)
-                    {
-                        Log.Error("Failed to decompress gump lines.");
-                        return;
-                    }
+                    Decode(p.Buffer.Slice(p.Position, (int)linesCompressedLen), linesBuffer.AsSpan(0, linesDecompressedLen));
 
                     p.Skip((int)linesCompressedLen);
 
@@ -117,22 +118,15 @@ internal static class OpenCompressedGump
 
                     for (int i = 0; i < linesNum; ++i)
                     {
-                        int remaining = reader.Remaining;
+                        if (reader.Remaining < 2)
+                            throw new InvalidDataException("Missing gump text length.");
 
-                        if (remaining >= 2)
-                        {
-                            int length = reader.ReadUInt16BE();
+                        int length = reader.ReadUInt16BE();
+                        if (length * 2 > reader.Remaining)
+                            throw new InvalidDataException("Truncated gump text.");
 
-                            if (length > 0)
-                                lines[i] = reader.ReadUnicodeBEFixed(length);
-                            else
-                                lines[i] = string.Empty;
-                        }
-                        else
-                            lines[i] = string.Empty;
+                        lines[i] = reader.ReadUnicodeBEFixed(length);
                     }
-
-                    reader.Release();
                 }
                 finally
                 {
@@ -147,6 +141,14 @@ internal static class OpenCompressedGump
             }
 
             Helpers.GumpHelpers.CreateGump(world, sender, gumpID, (int)x, (int)y, layout, lines);
+        }
+        catch (IOException e)
+        {
+            Log.Error($"Failed to decode gump lines: {e.Message}");
+        }
+        catch (InvalidDataException e)
+        {
+            Log.Error($"Failed to decode gump lines: {e.Message}");
         }
         catch (Exception e)
         {

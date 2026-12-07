@@ -22,7 +22,7 @@ namespace ClassicUO.Game.Managers
         private class ClientState
         {
             public HttpListenerResponse Response { get; set; }
-            public int LastJournalCount { get; set; }
+            public long LastJournalSequence { get; set; }
         }
 
         private HttpListener _httpListener;
@@ -36,7 +36,10 @@ namespace ClassicUO.Game.Managers
         private readonly object _cacheLock = new object();
 
         public bool IsRunning => _isRunning;
+        private string _sessionToken;
+        private readonly SemaphoreSlim _requestSlots = new(16);
         public int Port => _port;
+        public string BrowserUrl => $"http://localhost:{_port}/?session={_sessionToken}";
 
         public void SetCachedMapPng(byte[] pngData, int mapIndex)
         {
@@ -77,6 +80,7 @@ namespace ClassicUO.Game.Managers
             {
                 _httpListener = new HttpListener();
                 _httpListener.Prefixes.Add($"http://localhost:{_port}/");
+                _sessionToken = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
                 _httpListener.Start();
                 _isRunning = true;
 
@@ -141,7 +145,18 @@ namespace ClassicUO.Game.Managers
                 try
                 {
                     HttpListenerContext context = _httpListener.GetContext();
-                    Task.Run(() => HandleRequest(context));
+                    if (!_requestSlots.Wait(0))
+                    {
+                        context.Response.StatusCode = 503;
+                        context.Response.Close();
+                        continue;
+                    }
+
+                    Task.Run(() =>
+                    {
+                        try { HandleRequest(context); }
+                        finally { _requestSlots.Release(); }
+                    });
                 }
                 catch (HttpListenerException)
                 {
@@ -159,7 +174,28 @@ namespace ClassicUO.Game.Managers
         {
             try
             {
-                string path = context.Request.Url.AbsolutePath;
+                HttpListenerRequest request = context.Request;
+                context.Response.Headers["Referrer-Policy"] = "no-referrer";
+                context.Response.Headers["Cache-Control"] = "no-store";
+                string origin = request.Headers["Origin"];
+                if (request.Url.Host != "localhost" ||
+                    (origin != null && origin != $"http://localhost:{_port}") ||
+                    !string.Equals(request.QueryString["session"], _sessionToken, StringComparison.Ordinal))
+                {
+                    context.Response.StatusCode = 403;
+                    context.Response.Close();
+                    return;
+                }
+
+                if (request.HttpMethod == "POST" &&
+                    (request.ContentLength64 < 0 || request.ContentLength64 > 8192))
+                {
+                    context.Response.StatusCode = 413;
+                    context.Response.Close();
+                    return;
+                }
+
+                string path = request.Url.AbsolutePath;
 
                 switch (path)
                 {
@@ -390,17 +426,23 @@ namespace ClassicUO.Game.Managers
         private void ServeEventStream(HttpListenerResponse response)
         {
             response.ContentType = "text/event-stream";
-            response.Headers.Add("Cache-Control", "no-cache");
+
             response.Headers.Add("Connection", "keep-alive");
 
             var clientState = new ClientState
             {
                 Response = response,
-                LastJournalCount = JournalManager.Entries.Count
+                LastJournalSequence = MainThreadQueue.InvokeOnMainThread(() => JournalManager.LatestSequence)
             };
 
             lock (_clientsLock)
             {
+                if (_activeClients.Count >= 4)
+                {
+                    response.StatusCode = 503;
+                    response.Close();
+                    return;
+                }
                 _activeClients.Add(clientState);
             }
 
@@ -696,31 +738,24 @@ namespace ClassicUO.Game.Managers
         {
             var newEntries = new List<object>();
 
-            int currentCount = JournalManager.Entries.Count;
+            if (clientState.LastJournalSequence >= JournalManager.LatestSequence)
+                return newEntries;
 
-            if (currentCount > clientState.LastJournalCount)
+            for (int i = 0; i < JournalManager.Entries.Count && newEntries.Count < 100; i++)
             {
-                int startIndex = clientState.LastJournalCount;
-                int entriesToSend = currentCount - clientState.LastJournalCount;
+                JournalEntry entry = JournalManager.Entries[i];
+                if (entry.Sequence <= clientState.LastJournalSequence)
+                    continue;
 
-                for (int i = 0; i < entriesToSend && i < 100; i++)
+                newEntries.Add(new
                 {
-                    int index = startIndex + i;
-                    if (index < currentCount)
-                    {
-                        JournalEntry entry = JournalManager.Entries[index];
-                        newEntries.Add(new
-                        {
-                            text = entry.Text,
-                            hue = entry.Hue,
-                            name = entry.Name ?? "",
-                            time = entry.Time.ToString("HH:mm:ss"),
-                            textType = entry.TextType.ToString()
-                        });
-                    }
-                }
-
-                clientState.LastJournalCount = currentCount;
+                    text = entry.Text,
+                    hue = entry.Hue,
+                    name = entry.Name ?? "",
+                    time = entry.Time.ToString("HH:mm:ss"),
+                    textType = entry.TextType.ToString()
+                });
+                clientState.LastJournalSequence = entry.Sequence;
             }
 
             return newEntries;
@@ -1330,6 +1365,12 @@ namespace ClassicUO.Game.Managers
     <canvas id=""mapCanvas""></canvas>
 
     <script>
+        const session = new URLSearchParams(location.search).get('session');
+        function apiUrl(path) {
+            const url = new URL(path, location.origin);
+            url.searchParams.set('session', session);
+            return url.toString();
+        }
         const canvas = document.getElementById('mapCanvas');
         const ctx = canvas.getContext('2d');
         const journalContent = document.getElementById('journalContent');
@@ -1431,7 +1472,7 @@ namespace ClassicUO.Game.Managers
         async function loadMapTexture(retryCount = 0, centerAfterLoad = false) {
             try {
                 updateStatus(false, 'Loading map...');
-                const response = await fetch('/api/maptexture');
+                const response = await fetch(apiUrl('/api/maptexture'));
 
                 if (!response.ok) {
                     console.log(`Map texture not ready, retrying... (attempt ${retryCount + 1})`);
@@ -1468,7 +1509,7 @@ namespace ClassicUO.Game.Managers
 
         async function loadMapData() {
             try {
-                const response = await fetch('/api/mapdata');
+                const response = await fetch(apiUrl('/api/mapdata'));
                 if (!response.ok) throw new Error('Not in game');
 
                 mapData = await response.json();
@@ -1537,7 +1578,7 @@ namespace ClassicUO.Game.Managers
 
         async function sendCommand(command) {
             try {
-                const response = await fetch('/api/command', {
+                const response = await fetch(apiUrl('/api/command'), {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1562,7 +1603,7 @@ namespace ClassicUO.Game.Managers
             }
 
             try {
-                const response = await fetch('/api/goto', {
+                const response = await fetch(apiUrl('/api/goto'), {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1593,7 +1634,7 @@ namespace ClassicUO.Game.Managers
 
         async function loadJournalSize() {
             try {
-                const response = await fetch('/api/journalsize');
+                const response = await fetch(apiUrl('/api/journalsize'));
                 if (response.ok) {
                     const data = await response.json();
                     journalBox.style.width = data.width + 'px';
@@ -1607,7 +1648,7 @@ namespace ClassicUO.Game.Managers
 
         async function saveJournalSize(width, height) {
             try {
-                const response = await fetch('/api/journalsize', {
+                const response = await fetch(apiUrl('/api/journalsize'), {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1625,7 +1666,7 @@ namespace ClassicUO.Game.Managers
 
         async function loadMinimizeStates() {
             try {
-                const response = await fetch('/api/minimizestates');
+                const response = await fetch(apiUrl('/api/minimizestates'));
                 if (response.ok) {
                     const data = await response.json();
                     journalMinimized = data.journalMinimized || false;
@@ -1654,7 +1695,7 @@ namespace ClassicUO.Game.Managers
 
         async function saveMinimizeStates() {
             try {
-                const response = await fetch('/api/minimizestates', {
+                const response = await fetch(apiUrl('/api/minimizestates'), {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json'
@@ -1787,7 +1828,7 @@ namespace ClassicUO.Game.Managers
                 eventSource.close();
             }
 
-            eventSource = new EventSource('/api/events');
+            eventSource = new EventSource(apiUrl('/api/events'));
 
             eventSource.onmessage = (event) => {
                 const data = JSON.parse(event.data);
@@ -1915,7 +1956,7 @@ namespace ClassicUO.Game.Managers
 
                 img.onload = () => { entry.loaded = true; draw(); };
                 img.onerror = () => { entry.failed = true; };
-                img.src = '/api/markericon?name=' + encodeURIComponent(name);
+                img.src = apiUrl('/api/markericon?name=' + encodeURIComponent(name));
             }
 
             return (entry.loaded && !entry.failed) ? entry.img : null;

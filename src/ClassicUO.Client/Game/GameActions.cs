@@ -425,12 +425,15 @@ internal static class GameActions
         if (!server.IsRunning)
             _ = server.Start();
 
+        if (server.BrowserUrl is not { } url)
+            return;
+
         // Open browser
         try
         {
             System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
             {
-                FileName = $"http://localhost:{server.Port}",
+                FileName = url,
                 UseShellExecute = true
             });
         }
