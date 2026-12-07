@@ -157,6 +157,7 @@ namespace ClassicUO.Game.Managers
     public sealed class SkillsGroupManager
     {
         private bool _isActive;
+        private bool _hasOmegaHybridGroups;
         public bool IsActive
         {
             get { return _isActive; }
@@ -204,6 +205,7 @@ namespace ClassicUO.Game.Managers
         public void Load()
         {
             Groups.Clear();
+            _hasOmegaHybridGroups = false;
 
             string path = Path.Combine(ProfileManager.ProfilePath, "skillsgroups.xml");
 
@@ -237,6 +239,7 @@ namespace ClassicUO.Game.Managers
             if (root != null)
             {
                 Boolean.TryParse(root.GetAttribute("isActive"), out _isActive);
+                bool.TryParse(root.GetAttribute("omegaHybridGroups"), out _hasOmegaHybridGroups);
                 foreach (XmlElement xml in root.GetElementsByTagName("group"))
                 {
                     var g = new SkillsGroup();
@@ -258,6 +261,11 @@ namespace ClassicUO.Game.Managers
                     Add(g);
                 }
             }
+
+            if (Groups.Count == 0)
+                MakeDefault();
+            else if (AddOmegaHybridGroups())
+                Save();
         }
 
 
@@ -275,6 +283,7 @@ namespace ClassicUO.Game.Managers
                 xml.WriteStartDocument(true);
                 xml.WriteStartElement("skillsgroups");
                 xml.WriteAttributeString("isActive", IsActive.ToString());
+                xml.WriteAttributeString("omegaHybridGroups", _hasOmegaHybridGroups.ToString());
 
                 foreach (SkillsGroup k in Groups)
                 {
@@ -302,12 +311,46 @@ namespace ClassicUO.Game.Managers
                 MakeDefaultBard();
             }
 
+            _hasOmegaHybridGroups = false;
+            AddOmegaHybridGroups();
+
             foreach (SkillsGroup g in Groups)
             {
                 g.Sort();
             }
 
             Save();
+        }
+
+        private bool AddOmegaHybridGroups()
+        {
+            string server = ProfileManager.CurrentProfile?.ServerName;
+            if (_hasOmegaHybridGroups ||
+                !(server?.Contains("Omega", StringComparison.OrdinalIgnoreCase) == true ||
+                  string.Equals(Settings.GlobalSettings.IP, "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase)))
+                return false;
+
+            // Shard class specialties use the skill IDs shared by the original groups.
+            AddClass("trainer_class_bladesinger", [1, 15, 42, 29, 9, 22, 40, 27]);
+            AddClass("trainer_class_mysticarcher", [31, 13, 16, 18, 25, 26, 46, 38]);
+            AddClass("trainer_class_paladin", [16, 41, 25, 26, 46, 5, 40, 27]);
+            _hasOmegaHybridGroups = true;
+            return true;
+
+            void AddClass(string key, byte[] skills)
+            {
+                string name = TazLang.Get(key);
+                if (Groups.Exists(group => string.Equals(group.Name, name, StringComparison.OrdinalIgnoreCase)))
+                    return;
+
+                var group = new SkillsGroup { Name = name };
+                foreach (byte skill in skills)
+                    if (skill < Client.Game.UO.FileManager.Skills.SkillsCount)
+                        group.Add(skill);
+
+                group.Sort();
+                Add(group);
+            }
         }
 
         private void MakeDefaultMiscellaneous()

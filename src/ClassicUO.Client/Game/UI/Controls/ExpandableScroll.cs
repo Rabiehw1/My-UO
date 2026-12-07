@@ -148,6 +148,8 @@ namespace ClassicUO.Game.UI.Controls
         private int _gumplingMidHeight =>
             S(SpecialHeight) - _gumpTop.Height - _gumpBottom.Height - (_gumpExpander?.Height ?? 0);
 
+        internal int BottomBorderY => _gumplingBottomY;
+
         private int _gumplingBottomY =>
             S(SpecialHeight) - _gumpBottom.Height - (_gumpExpander?.Height ?? 0);
 
@@ -166,6 +168,13 @@ namespace ClassicUO.Game.UI.Controls
         }
 
         public int SpecialHeight { get; set; }
+
+        internal void RestoreHeight(int height)
+        {
+            SpecialHeight = height;
+            RepositionElements();
+            WantUpdateSize = true;
+        }
 
         public ushort Hue
         {
