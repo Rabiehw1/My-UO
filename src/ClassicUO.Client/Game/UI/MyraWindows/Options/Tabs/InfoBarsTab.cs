@@ -38,8 +38,8 @@ public static class InfoBarsTab
 
         var root = new VerticalStackPanel { Spacing = 6 };
         var classic = new VerticalStackPanel { Spacing = 6, Visible = !profile.InfoBarStackedLayout };
-        var stackedHelp = new MyraLabel(TazLang.Get("mog_infobars_stacked_help"), MyraLabel.TextStyle.P)
-            { Wrap = true, Visible = profile.InfoBarStackedLayout };
+        var stacked = BuildStackedOptions(profile);
+        stacked.Visible = profile.InfoBarStackedLayout;
 
         // Show InfoBar checkbox
         root.Widgets.Add(MyraCheckButton.CreateWithCallback(
@@ -79,7 +79,7 @@ public static class InfoBarsTab
 
             profile.InfoBarStackedLayout = index == 1;
             classic.Visible = !profile.InfoBarStackedLayout;
-            stackedHelp.Visible = profile.InfoBarStackedLayout;
+            stacked.Visible = profile.InfoBarStackedLayout;
             if (UIManager.GetGump<InfoBarGump>() is { } infoBar)
             {
                 infoBar.ResetItems();
@@ -88,7 +88,7 @@ public static class InfoBarsTab
             profile.Save();
         };
         root.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_layout"), MyraLabel.TextStyle.P).PlaceBefore(layout));
-        root.Widgets.Add(stackedHelp);
+        root.Widgets.Add(stacked);
         root.Widgets.Add(classic);
 
         classic.Widgets.Add(OptionTabCommons.StyledFontSelector(
@@ -138,6 +138,74 @@ public static class InfoBarsTab
         classic.Widgets.Add(itemsPanel.WrapInScroll(400));
 
         return root;
+    }
+
+    private static Widget BuildStackedOptions(Profile profile)
+    {
+        var panel = new VerticalStackPanel { Spacing = 6 };
+        panel.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_stacked_help"), MyraLabel.TextStyle.P) { Wrap = true });
+        panel.Widgets.Add(MyraCheckButton.CreateWithCallback(profile.InfoBarCompactVitals, compact =>
+        {
+            profile.InfoBarCompactVitals = compact;
+            UIManager.GetGump<InfoBarGump>()?.ResetItems();
+            profile.Save();
+        }, TazLang.Get("infobar_compact_vitals")));
+
+        var locked = MyraCheckButton.CreateWithCallback(profile.InfoBarLocked, value =>
+        {
+            if (value == profile.InfoBarLocked)
+                return;
+
+            if (UIManager.GetGump<InfoBarGump>() is { } infoBar)
+                infoBar.SetInfoBarLocked(value);
+            else
+                profile.InfoBarLocked = value;
+            profile.Save();
+        }, TazLang.Get("infobar_lock"));
+        locked.BeforeRender += _ => locked.IsChecked = profile.InfoBarLocked;
+        panel.Widgets.Add(locked);
+
+        panel.Widgets.Add(new MyraLabel(TazLang.Get("infobar_consumables"), MyraLabel.TextStyle.P));
+        var supplies = new HorizontalStackPanel { Spacing = 6 };
+        supplies.Widgets.Add(CounterPicker(profile, InfoBarConsumableCatalog.Bandages, "healingassistant_bandages"));
+        supplies.Widgets.Add(CounterPicker(profile, InfoBarConsumableCatalog.Arrows, "infobar_arrows"));
+        panel.Widgets.Add(supplies);
+
+        panel.Widgets.Add(new MyraLabel(TazLang.Get("reagents"), MyraLabel.TextStyle.P));
+        var reagents = InfoBarConsumableCatalog.Reagents;
+        for (int i = 0; i < reagents.Length; i += 2)
+        {
+            var row = new HorizontalStackPanel { Spacing = 6 };
+            row.Widgets.Add(CounterPicker(profile, reagents[i].Graphic, reagents[i].NameKey));
+            row.Widgets.Add(CounterPicker(profile, reagents[i + 1].Graphic, reagents[i + 1].NameKey));
+            panel.Widgets.Add(row);
+        }
+
+        return panel;
+    }
+
+    private static MyraCheckButton CounterPicker(Profile profile, ushort graphic, string nameKey)
+    {
+        bool Matches(InfoBarConsumable counter) => counter is { Hue: 0 } && counter.Graphic == graphic;
+        bool IsTracked() => profile.InfoBarConsumables?.Exists(Matches) == true;
+
+        var picker = MyraCheckButton.CreateWithCallback(IsTracked(), selected =>
+        {
+            if (selected == IsTracked())
+                return;
+
+            profile.InfoBarConsumables ??= [];
+            if (selected)
+                profile.InfoBarConsumables.Add(new InfoBarConsumable(graphic, 0, ""));
+            else
+                profile.InfoBarConsumables.RemoveAll(Matches);
+
+            UIManager.GetGump<InfoBarGump>()?.RefreshStackedCounters();
+            profile.Save();
+        }, TazLang.Get(nameKey));
+        picker.MinWidth = 125;
+        picker.BeforeRender += _ => picker.IsChecked = IsTracked();
+        return picker;
     }
 
     private static Widget BuildItemRow(InfoBarItem item, VerticalStackPanel parent)

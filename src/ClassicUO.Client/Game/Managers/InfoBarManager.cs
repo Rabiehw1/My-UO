@@ -6,11 +6,59 @@ using System.IO;
 using System.Text;
 using System.Xml;
 using ClassicUO.Configuration;
+using ClassicUO.Utility;
 using ClassicUO.Utility.Logging;
 
 namespace ClassicUO.Game.Managers
 {
     public sealed record InfoBarConsumable(ushort Graphic, ushort Hue, string Label);
+
+    internal static class InfoBarConsumableCatalog
+    {
+        internal const ushort Bandages = 0x0E21;
+        internal const ushort Arrows = 0x0F3F;
+
+        internal static readonly (ushort Graphic, string NameKey)[] Reagents =
+        [
+            (0x0F7A, "black_pearl"),
+            (0x0F7B, "bloodmoss"),
+            (0x0F84, "garlic"),
+            (0x0F85, "ginseng"),
+            (0x0F86, "mandrake_root"),
+            (0x0F88, "nightshade"),
+            (0x0F8C, "sulfurous_ash"),
+            (0x0F8D, "spiders_silk")
+        ];
+
+        internal static string CounterLabel(InfoBarConsumable counter)
+        {
+            string label = CleanLabel(counter.Label);
+            if (label.Length != 0)
+                return label;
+
+            string nameKey = counter.Graphic switch
+            {
+                Bandages => "healingassistant_bandages",
+                Arrows => "infobar_arrows",
+                _ => Array.Find(Reagents, reagent => reagent.Graphic == counter.Graphic).NameKey
+            };
+            return nameKey != null ? TazLang.Get(nameKey) :
+                TazLang.Get("infobar_counter_unnamed", [counter.Graphic.ToString("X4")]);
+        }
+
+        internal static string CleanLabel(string label, int? amount = null)
+        {
+            string unformatted = StringHelper.RemoveBaseFontTags(label);
+            int lineEnd = unformatted.IndexOfAny(['\r', '\n']);
+            string text = (lineEnd < 0 ? unformatted : unformatted[..lineEnd]).Trim();
+            int space = text.IndexOf(' ');
+            // Old OPL names may have put a stack size inside a color tag.
+            if (space > 0 && int.TryParse(text.AsSpan(0, space), out int prefix)
+                && (amount == prefix || (amount == null && unformatted != label)))
+                text = text[(space + 1)..].TrimStart();
+            return text;
+        }
+    }
 
     public sealed class InfoBarManager
     {

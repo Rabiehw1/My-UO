@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using ClassicUO.Game;
 using ClassicUO.Game.GameObjects;
+using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI.Gumps;
 using Xunit;
 
@@ -8,6 +9,16 @@ namespace ClassicUO.UnitTests.Game.Managers;
 
 public sealed class InfoBarConsumablesTests
 {
+    [Theory]
+    [InlineData("<BASEFONT COLOR=#ffcc00>50 Serpent's Scales</BASEFONT>", null, "Serpent's Scales")]
+    [InlineData("14 <basefont color=yellow>Bandages</basefont>", 14, "Bandages")]
+    [InlineData("Ginseng\nSpell reagent", null, "Ginseng")]
+    [InlineData("7th Anniversary Token", null, "7th Anniversary Token")]
+    public void CounterCaptionsRemoveTooltipMarkupAndStackAmounts(string label, int? amount, string expected)
+    {
+        Assert.Equal(expected, InfoBarConsumableCatalog.CleanLabel(label, amount));
+    }
+
     [Fact]
     public void CountsNestedBackpackStacksByOriginalGraphicAndHue()
     {

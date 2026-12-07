@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using ClassicUO.Assets;
 using ClassicUO.Configuration;
 using ClassicUO.Game.GameObjects;
@@ -9,20 +10,25 @@ using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI.Controls;
 using ClassicUO.Input;
 using ClassicUO.Renderer;
+using ClassicUO.Utility;
 using Microsoft.Xna.Framework;
 
 namespace ClassicUO.Game.UI.Gumps;
 
 internal sealed class StackedInfoBarPanel : Control
 {
-    internal const int PanelWidth = 416;
-    internal const int PanelHeight = 133;
-    private const int VitalWidth = 198;
-    private const int TileWidth = 70;
-    private const int TileHeight = 55;
-    private const int TileGap = 5;
-    private static readonly Color Panel = new(22, 19, 16);
-    private static readonly Color Tile = new(29, 24, 19);
+    private const int DefaultWidth = 740;
+    private const int FullHeight = 58;
+    private const int CompactHeight = 50;
+    private const int FullVitalWidth = 155;
+    private const int CompactVitalWidth = 110;
+    private const int TileWidth = 82;
+    private const int TileHeight = 46;
+    private const int TileGap = 4;
+    private const int ToolbarWidth = 52;
+    private const int Padding = 6;
+    private const int GripSize = 14;
+    private static readonly Color Tile = new(17, 15, 13);
     private static readonly Color Bronze = new(151, 113, 65);
     private static readonly Color Divider = new(79, 59, 38);
     private static readonly Color Cream = new(242, 224, 194);
@@ -36,10 +42,18 @@ internal sealed class StackedInfoBarPanel : Control
     private readonly Profile _profile;
     private readonly Action<object> _counterTarget;
     private readonly Vital _health, _mana, _stamina;
-    private readonly ModernScrollArea _counterArea;
+    private readonly StripButton _add, _previous, _next;
+    private readonly ResizeGrip _resize;
     private readonly List<CounterTile> _tiles = new();
     private readonly Dictionary<(ushort Graphic, ushort Hue), long> _counts = new();
+    private readonly bool _compact;
+    private int _firstCounter, _visibleCount;
     private uint _nextCountAt;
+
+    private int VitalWidth => _compact ? CompactVitalWidth : FullVitalWidth;
+    private int CounterStart => Padding * 3 + VitalWidth;
+    private int MinimumWidth => CounterStart + TileWidth + ToolbarWidth;
+    private int MinimumHeight => _compact ? CompactHeight : FullHeight;
 
     internal StackedInfoBarPanel(InfoBarGump owner, Profile profile)
     {
@@ -47,24 +61,82 @@ internal sealed class StackedInfoBarPanel : Control
         _profile = profile;
         _profile.InfoBarConsumables ??= [];
         _counterTarget = AddTargetedCounter;
-        (Width, Height) = (PanelWidth, PanelHeight);
+        _compact = profile.InfoBarCompactVitals;
         WantUpdateSize = false;
+        CanMove = true;
+        AcceptMouseInput = true;
+        CanCloseWithRightClick = false;
+        SetTooltip(TazLang.Get("infobar_move"));
 
-        _health = Add(new Vital(TazLang.Get("infobar_health"), HealthRed, 12));
-        _mana = Add(new Vital(TazLang.Get("mana"), ManaBlue, 52));
-        _stamina = Add(new Vital(TazLang.Get("stamina"), StaminaAmber, 92));
+        _health = Add(new Vital(TazLang.Get("infobar_health"), HealthRed, VitalWidth, _compact));
+        _mana = Add(new Vital(TazLang.Get("mana"), ManaBlue, VitalWidth, _compact));
+        _stamina = Add(new Vital(TazLang.Get("stamina"), StaminaAmber, VitalWidth, _compact));
+        _add = Add(new StripButton("+", 20, 19, TazLang.Get("infobar_add_counter"), BeginTarget));
+        _previous = Add(new StripButton("<", 17, 16, TazLang.Get("infobar_previous_counters"), () => ScrollCounters(-1)));
+        _next = Add(new StripButton(">", 17, 16, TazLang.Get("infobar_next_counters"), () => ScrollCounters(1)));
+        _resize = Add(new ResizeGrip(this));
+        ReloadCounters();
+    }
 
-        _counterArea = Add(new ModernScrollArea(225, 9, TileWidth * 2 + TileGap + 12, TileHeight * 2 + TileGap)
+    internal Point FitSize(Point requested, Point bounds)
+    {
+        int width = requested.X > 0 ? requested.X :
+            Math.Max(DefaultWidth, CounterStart + _tiles.Count * (TileWidth + TileGap) - TileGap + ToolbarWidth);
+        int height = requested.Y > 0 ? requested.Y - FullHeight + MinimumHeight : MinimumHeight;
+        return new Point(
+            Math.Clamp(width, MinimumWidth, Math.Max(MinimumWidth, bounds.X)),
+            Math.Clamp(height, MinimumHeight, Math.Max(MinimumHeight, bounds.Y)));
+    }
+
+    internal Point ToStoredSize(Point size) =>
+        new(Math.Max(MinimumWidth, size.X), Math.Max(MinimumHeight, size.Y) + FullHeight - MinimumHeight);
+
+    internal void Arrange(int width, int height)
+    {
+        (Width, Height) = (width, height);
+        int step = Math.Max(Vital.RowHeight, (Height - Padding * 2) / 3);
+        int vitalTop = (Height - Vital.RowHeight - step * 2) / 2;
+        _health.Location = new Point(Padding, vitalTop);
+        _mana.Location = new Point(Padding, vitalTop + step);
+        _stamina.Location = new Point(Padding, vitalTop + step * 2);
+        int toolsX = Width - ToolbarWidth + 2;
+        _add.Location = new Point(toolsX, Padding);
+        _previous.Location = new Point(toolsX, Height - Padding - _previous.Height);
+        _next.Location = new Point(toolsX + _previous.Width + 2, _previous.Y);
+        _resize.Location = new Point(Width - GripSize, Height - GripSize);
+        _visibleCount = Math.Max(0, (Width - CounterStart - ToolbarWidth + TileGap) / (TileWidth + TileGap));
+        ArrangeCounters();
+        UpdateLock();
+    }
+
+    internal void UpdateLock() => _resize.IsVisible = !_owner.IsLocked;
+
+    private void ArrangeCounters()
+    {
+        int lastStart = Math.Max(0, _tiles.Count - _visibleCount);
+        _firstCounter = Math.Clamp(_firstCounter, 0, lastStart);
+        _previous.IsVisible = _next.IsVisible = lastStart > 0;
+        _previous.IsEnabled = _firstCounter > 0;
+        _next.IsEnabled = _firstCounter < lastStart;
+        for (int i = 0; i < _tiles.Count; i++)
         {
-            CanMove = false,
-            TrackColor = Tile,
-            ThumbColor = Bronze,
-            ThumbHoverColor = Cream,
-            ArrowColor = Cream
-        });
-        var add = Add(new AddCounterButton(BeginTarget) { X = 386, Y = 9 });
-        add.SetTooltip(TazLang.Get("infobar_add_counter"));
-        RebuildCounters();
+            CounterTile tile = _tiles[i];
+            tile.IsVisible = i >= _firstCounter && i < _firstCounter + _visibleCount;
+            if (tile.IsVisible)
+                tile.Location = new Point(CounterStart + (i - _firstCounter) * (TileWidth + TileGap), (Height - TileHeight) / 2);
+        }
+    }
+
+    private void ScrollCounters(int direction)
+    {
+        _firstCounter += direction;
+        ArrangeCounters();
+    }
+
+    public override void OnMouseWheel(MouseEventType delta)
+    {
+        if (delta is MouseEventType.WheelScrollUp or MouseEventType.WheelScrollDown)
+            ScrollCounters(delta == MouseEventType.WheelScrollUp ? -1 : 1);
     }
 
     public override void Update()
@@ -96,8 +168,10 @@ internal sealed class StackedInfoBarPanel : Control
 
     public override bool Draw(UltimaBatcher2D batcher, int x, int y)
     {
-        DrawFrame(batcher, x, y, Width, Height, Panel, Bronze);
-        DrawRect(batcher, x + 217, y + 8, 1, Height - 16, Divider);
+        DrawRect(batcher, x, y, Width, Height, Color.Black, 0.64f);
+        batcher.DrawRectangle(SolidColorTextureCache.GetTexture(Bronze), x, y, Width - 1, Height - 1,
+            ShaderHueTranslator.GetHueVector(0));
+        DrawRect(batcher, x + CounterStart - Padding, y + Padding, 1, Height - Padding * 2, Divider);
         return base.Draw(batcher, x, y);
     }
 
@@ -132,15 +206,17 @@ internal sealed class StackedInfoBarPanel : Control
         }
 
         var itemType = GetItemType(item);
-        if (_profile.InfoBarConsumables.Exists(counter => (counter.Graphic, counter.Hue) == itemType))
+        if (_profile.InfoBarConsumables.Exists(counter => counter != null && (counter.Graphic, counter.Hue) == itemType))
         {
             GameActions.Print(World, TazLang.Get("infobar_counter_duplicate"), Constants.HUE_WARN);
             return;
         }
 
-        _profile.InfoBarConsumables.Add(new InfoBarConsumable(itemType.Graphic, itemType.Hue, item.GetNormalizedName(showAmount: false)));
-        RebuildCounters();
-        _counterArea.ScrollToEnd();
+        string label = InfoBarConsumableCatalog.CleanLabel(item.GetNormalizedName(showAmount: false), item.Amount);
+        _profile.InfoBarConsumables.Add(new InfoBarConsumable(itemType.Graphic, itemType.Hue, label));
+        _owner.RefreshStackedCounters();
+        _firstCounter = Math.Max(0, _tiles.Count - _visibleCount);
+        ArrangeCounters();
         _profile.Save();
     }
 
@@ -149,30 +225,23 @@ internal sealed class StackedInfoBarPanel : Control
         if (IsDisposed || !ReferenceEquals(_profile, ProfileManager.CurrentProfile) || !_profile.InfoBarConsumables.Remove(counter))
             return;
 
-        RebuildCounters();
+        _owner.RefreshStackedCounters();
         _profile.Save();
     }
 
-    private void RebuildCounters()
+    internal void ReloadCounters()
     {
-        _counterArea.Clear();
+        foreach (CounterTile tile in _tiles)
+            tile.Dispose();
         _tiles.Clear();
-        int index = 0;
+
         foreach (InfoBarConsumable counter in _profile.InfoBarConsumables)
         {
             if (counter is not { Graphic: > 0 })
                 continue;
 
-            int x = index % 2 * (TileWidth + TileGap);
-            int y = index / 2 * (TileHeight + TileGap);
-            var tile = _counterArea.Add(new CounterTile(_owner, counter, () => RemoveCounter(counter)) { X = x, Y = y });
-            _tiles.Add(tile);
-            index++;
+            _tiles.Add(Add(new CounterTile(_owner, counter, () => RemoveCounter(counter))));
         }
-
-        if (_tiles.Count == 0)
-            _counterArea.Add(Caption(TazLang.Get("infobar_counter_empty"), 0, 44, TileWidth * 2 + TileGap, 13,
-                TextBox.RTLOptions.DefaultCentered()));
 
         RefreshCounts(World.Player?.Backpack);
     }
@@ -209,21 +278,6 @@ internal sealed class StackedInfoBarPanel : Control
     private static (ushort Graphic, ushort Hue) GetItemType(Item item) =>
         (item.OriginalGraphic, (ushort)((item.ReceivedHue ?? item.OriginalHue ?? item.Hue) & 0x3FFF));
 
-    private static string GetCounterLabel(InfoBarConsumable counter)
-    {
-        if (!string.IsNullOrWhiteSpace(counter.Label))
-            return counter.Label;
-
-        return counter.Graphic switch
-        {
-            0x0E21 => TazLang.Get("healingassistant_bandages"),
-            0x0F3F => TazLang.Get("infobar_arrows"),
-            0x0F85 => TazLang.Get("ginseng"),
-            0x0F88 => TazLang.Get("nightshade"),
-            _ => TazLang.Get("infobar_counter_unnamed", [counter.Graphic.ToString("X4")])
-        };
-    }
-
     private static TextBox Caption(string text, int x, int y, int width, int size, TextBox.RTLOptions options, Color? color = null)
     {
         options.Width = width;
@@ -236,8 +290,29 @@ internal sealed class StackedInfoBarPanel : Control
         return caption;
     }
 
-    private static void DrawRect(UltimaBatcher2D batcher, int x, int y, int width, int height, Color color) =>
-        batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(x, y, width, height), ShaderHueTranslator.GetHueVector(0));
+    private static string FitCaption(string text, int width, int size)
+    {
+        text = StringHelper.RemoveUnpairedSurrogates(text);
+        var font = TrueTypeLoader.Instance.GetFont(EmbeddedFontNames.ALAGARD, size);
+        if (font == null || font.MeasureString(text).X <= width)
+            return text;
+
+        int[] starts = StringInfo.ParseCombiningCharacters(text);
+        int min = 0, max = starts.Length - 1;
+        while (min < max)
+        {
+            int middle = (min + max + 1) / 2;
+            if (font.MeasureString(text[..starts[middle]] + "…").X <= width)
+                min = middle;
+            else
+                max = middle - 1;
+        }
+
+        return text[..starts[min]] + "…";
+    }
+
+    private static void DrawRect(UltimaBatcher2D batcher, int x, int y, int width, int height, Color color, float alpha = 1f) =>
+        batcher.Draw(SolidColorTextureCache.GetTexture(color), new Rectangle(x, y, width, height), ShaderHueTranslator.GetHueVector(0, false, alpha));
 
     private static void DrawFrame(UltimaBatcher2D batcher, int x, int y, int width, int height, Color fill, Color border)
     {
@@ -247,44 +322,59 @@ internal sealed class StackedInfoBarPanel : Control
 
     private sealed class Vital : Control
     {
+        internal const int RowHeight = 15;
         private readonly Color _color;
-        private readonly TextBox _value, _poisonLabel;
+        private readonly string _label;
+        private readonly TextBox? _value;
+        private readonly Rectangle _meter;
         private int _current = -1, _maximum = -1;
+        private bool _poisoned;
 
-        internal Vital(string label, Color color, int y)
+        internal Vital(string label, Color color, int width, bool compact)
         {
-            (X, Y, Width, Height) = (11, y, VitalWidth, 31);
+            (Width, Height) = (width, RowHeight);
+            CanMove = true;
+            CanCloseWithRightClick = false;
             WantUpdateSize = false;
             _color = color;
-            Add(Caption(label, 0, 0, 68, 16, TextBox.RTLOptions.Default()));
-            _value = Add(Caption("", 120, 0, Width - 120, 16, TextBox.RTLOptions.DefaultRightAligned()));
-            _poisonLabel = Add(Caption(TazLang.Get("infobar_poisoned"), 67, 2, 56, 12, TextBox.RTLOptions.Default(), PoisonGreen));
-            _poisonLabel.IsVisible = false;
+            _label = label;
+            SetTooltip(label);
+            _meter = compact ? new Rectangle(0, 4, Width, 8) : new Rectangle(50, 4, Width - 110, 8);
+            if (!compact)
+            {
+                Add(Caption(FitCaption(label, 49, 12), 0, 0, 49, 12, TextBox.RTLOptions.Default()));
+                _value = Add(Caption("", Width - 56, 0, 56, 12, TextBox.RTLOptions.DefaultRightAligned()));
+            }
         }
 
         internal void Refresh(int current, int maximum, bool poisoned = false)
         {
-            _poisonLabel.IsVisible = poisoned;
+            if (_poisoned != poisoned)
+            {
+                _poisoned = poisoned;
+                SetTooltip(poisoned ? TazLang.Get("infobar_poisoned") : _label);
+            }
+
             if (_current == current && _maximum == maximum)
                 return;
 
             (_current, _maximum) = (current, maximum);
-            _value.Text = $"{current} / {maximum}";
+            if (_value != null)
+                _value.Text = $"{current}/{maximum}";
         }
 
         public override bool Draw(UltimaBatcher2D batcher, int x, int y)
         {
-            const int barY = 19;
-            const int barHeight = 11;
-            DrawFrame(batcher, x, y + barY, Width, barHeight, Color.Black, Bronze);
-
-            int innerWidth = Width - 3;
+            int meterX = x + _meter.X;
+            int meterY = y + _meter.Y;
+            DrawFrame(batcher, meterX, meterY, _meter.Width, _meter.Height, Color.Black, Bronze);
+            int innerWidth = _meter.Width - 2;
             int filled = _maximum > 0 ? (int)Math.Round(innerWidth * Math.Clamp(_current / (double)_maximum, 0, 1)) : 0;
             if (filled > 0)
             {
-                Color color = _poisonLabel.IsVisible ? PoisonGreen : _color;
-                DrawRect(batcher, x + 1, y + barY + 1, filled, barHeight - 3, color);
-                DrawRect(batcher, x + 1, y + barY + 1, filled, 1, Color.Lerp(color, Color.White, 0.28f));
+                Color color = _poisoned ? PoisonGreen : _color;
+                DrawRect(batcher, meterX + 1, meterY + 1, filled, _meter.Height - 2, color);
+                DrawRect(batcher, meterX + 1, meterY + 1, filled, 1, Color.Lerp(color, Color.White, 0.28f));
             }
 
             return base.Draw(batcher, x, y);
@@ -303,14 +393,15 @@ internal sealed class StackedInfoBarPanel : Control
             Height = TileHeight;
             CanCloseWithRightClick = false;
             AcceptMouseInput = true;
+            CanMove = true;
             WantUpdateSize = false;
             ItemType = (counter.Graphic, counter.Hue);
-            string label = GetCounterLabel(counter);
+            string label = InfoBarConsumableCatalog.CounterLabel(counter);
 
-            const int iconSize = 24;
-            Add(new ItemArtIcon(counter.Graphic, counter.Hue, iconSize) { X = (Width - iconSize) / 2, Y = 3 });
-            Add(Caption(label, 3, 26, Width - 6, 12, TextBox.RTLOptions.DefaultCentered()));
-            _quantity = Add(Caption("", 3, 39, Width - 6, 14, TextBox.RTLOptions.DefaultCentered()));
+            const int iconSize = 18;
+            Add(new ItemArtIcon(counter.Graphic, counter.Hue, iconSize) { X = (Width - iconSize) / 2, Y = 2 });
+            Add(Caption(FitCaption(label, Width - 6, 11), 3, 19, Width - 6, 11, TextBox.RTLOptions.DefaultCentered()));
+            _quantity = Add(Caption("", 3, 31, Width - 6, 12, TextBox.RTLOptions.DefaultCentered()));
 
             SetTooltip(label);
             ContextMenu = new ContextMenuControl(owner);
@@ -342,13 +433,16 @@ internal sealed class StackedInfoBarPanel : Control
         }
     }
 
-    private sealed class AddCounterButton : Control
+    private sealed class StripButton : Control
     {
-        internal AddCounterButton(Action click)
+        internal StripButton(string label, int width, int height, string tooltip, Action click)
         {
-            Width = Height = 22;
+            (Width, Height) = (width, height);
             AcceptMouseInput = true;
+            CanCloseWithRightClick = false;
             WantUpdateSize = false;
+            Add(Caption(label, 0, 0, Width, 13, TextBox.RTLOptions.DefaultCentered()));
+            SetTooltip(tooltip);
             MouseUp += (_, e) =>
             {
                 if (e.Button == MouseButtonType.Left && MouseIsOver && UIManager.LastControlMouseDown(MouseButtonType.Left) == this)
@@ -359,8 +453,73 @@ internal sealed class StackedInfoBarPanel : Control
         public override bool Draw(UltimaBatcher2D batcher, int x, int y)
         {
             DrawFrame(batcher, x, y, Width, Height, MouseIsOver ? Color.Lerp(Tile, Cream, 0.16f) : Tile, Bronze);
-            DrawRect(batcher, x + 6, y + 10, 10, 2, Cream);
-            DrawRect(batcher, x + 10, y + 6, 2, 10, Cream);
+            return base.Draw(batcher, x, y);
+        }
+    }
+
+    private sealed class ResizeGrip : Control
+    {
+        private readonly StackedInfoBarPanel _panel;
+        private Point _startMouse, _startSize;
+        private bool _dragging;
+
+        internal ResizeGrip(StackedInfoBarPanel panel)
+        {
+            _panel = panel;
+            Width = Height = GripSize;
+            AcceptMouseInput = true;
+            CanCloseWithRightClick = false;
+            WantUpdateSize = false;
+            SetTooltip(TazLang.Get("infobar_resize"));
+        }
+
+        public override void OnMouseDown(int x, int y, MouseButtonType button)
+        {
+            if (button != MouseButtonType.Left || _panel._owner.IsLocked)
+                return;
+
+            _startMouse = Mouse.Position;
+            _startSize = new Point(_panel.Width, _panel.Height);
+            _dragging = true;
+        }
+
+        public override void OnMouseUp(int x, int y, MouseButtonType button)
+        {
+            if (button == MouseButtonType.Left && _dragging)
+                Finish();
+        }
+
+        public override void Update()
+        {
+            base.Update();
+            if (!_dragging)
+                return;
+
+            if (Mouse.LButtonPressed)
+                Resize();
+            else
+                Finish();
+        }
+
+        private void Resize()
+        {
+            // The grip sits at the lower right. The top and left edges stay anchored.
+            Point size = _startSize + Mouse.Position - _startMouse;
+            _panel._owner.ResizeStackedTo(size);
+        }
+
+        private void Finish()
+        {
+            Resize();
+            _dragging = false;
+            if (_startSize != new Point(_panel.Width, _panel.Height))
+                _panel._owner.SaveStackedSize();
+        }
+
+        public override bool Draw(UltimaBatcher2D batcher, int x, int y)
+        {
+            for (int i = 0; i < 3; i++)
+                DrawRect(batcher, x + Width - 3 - i * 3, y + Height - 3 - i * 3, 2, 2, MouseIsOver ? Cream : Bronze);
             return true;
         }
     }

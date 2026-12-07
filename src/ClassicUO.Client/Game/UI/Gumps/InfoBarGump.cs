@@ -1,5 +1,6 @@
 ﻿// SPDX-License-Identifier: BSD-2-Clause
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Xml;
@@ -16,6 +17,7 @@ namespace ClassicUO.Game.UI.Gumps
     {
         private readonly AlphaBlendControl _background;
         private StackedInfoBarPanel _stackedPanel;
+        private Rectangle _stackedWindowSpace;
 
         private readonly List<InfoBarControl> _infobarControls = new List<InfoBarControl>();
         private long _refreshTime;
@@ -58,17 +60,16 @@ namespace ClassicUO.Game.UI.Gumps
             bool stacked = profile.InfoBarStackedLayout;
             ShowBorder = !stacked && !IsLocked;
             _background.IsVisible = !stacked;
-            Point size = ResizeWindow(stacked
-                ? new Point(StackedInfoBarPanel.PanelWidth, StackedInfoBarPanel.PanelHeight)
-                : profile.InfoBarSize);
-            (Width, Height) = (size.X, size.Y);
-            OnResize();
-
             if (stacked)
             {
                 _stackedPanel = Add(new StackedInfoBarPanel(this, profile));
+                ApplyStackedSize(profile.InfoBarStackedSize);
                 return;
             }
+
+            Point size = ResizeWindow(profile.InfoBarSize);
+            (Width, Height) = (size.X, size.Y);
+            OnResize();
 
             List<InfoBarItem> infoBarItems = World.InfoBars.GetInfoBars();
 
@@ -81,6 +82,61 @@ namespace ClassicUO.Game.UI.Gumps
             }
         }
 
+        internal void RefreshStackedCounters()
+        {
+            if (_stackedPanel == null)
+                return;
+
+            _stackedPanel.ReloadCounters();
+            ApplyStackedSize(ProfileManager.CurrentProfile.InfoBarStackedSize);
+            _stackedPanel.Arrange(Width, Height);
+        }
+
+        internal void ResizeStackedTo(Point size)
+        {
+            if (_stackedPanel != null && !IsLocked)
+                ApplyStackedSize(_stackedPanel.ToStoredSize(size));
+        }
+
+        internal void SaveStackedSize()
+        {
+            if (_stackedPanel == null)
+                return;
+
+            Profile profile = ProfileManager.CurrentProfile;
+            profile.InfoBarStackedSize = _stackedPanel.ToStoredSize(new Point(Width, Height));
+            profile.Save();
+        }
+
+        private void ApplyStackedSize(Point requested)
+        {
+            Rectangle space = StackedWindowSpace();
+            Point size = ResizeWindow(_stackedPanel.FitSize(requested, new Point(space.Width, space.Height)));
+            X = Math.Clamp(X, 0, Math.Max(0, space.Right - size.X));
+            Y = Math.Clamp(Y, 0, Math.Max(0, space.Bottom - size.Y));
+            _stackedWindowSpace = StackedWindowSpace();
+            if (Width == size.X && Height == size.Y && _stackedPanel.Width == size.X && _stackedPanel.Height == size.Y)
+                return;
+
+            (Width, Height) = (size.X, size.Y);
+            OnResize();
+        }
+
+        private Rectangle StackedWindowSpace()
+        {
+            int left = Math.Max(0, X), top = Math.Max(0, Y);
+            return new Rectangle(left, top, ScaleHelper.LogicalWindowWidth - left, ScaleHelper.LogicalWindowHeight - top);
+        }
+
+        protected override void OnDragEnd(int x, int y)
+        {
+            base.OnDragEnd(x, y);
+            if (_stackedPanel != null)
+                ApplyStackedSize(ProfileManager.CurrentProfile.InfoBarStackedSize);
+        }
+
+        internal void SetInfoBarLocked(bool locked) => SetLockStatus(locked);
+
         public void UpdateOptions() => ResetItems();
 
         public static void UpdateAllOptions() => UIManager.ForEach<InfoBarGump>(c => c.UpdateOptions());
@@ -91,6 +147,9 @@ namespace ClassicUO.Game.UI.Gumps
             {
                 return;
             }
+
+            if (_stackedPanel != null && UIManager.DraggingControl != this && _stackedWindowSpace != StackedWindowSpace())
+                ApplyStackedSize(ProfileManager.CurrentProfile.InfoBarStackedSize);
 
             if (_stackedPanel == null && _refreshTime < Time.Ticks)
             {
@@ -125,6 +184,8 @@ namespace ClassicUO.Game.UI.Gumps
 
             if (!ProfileManager.CurrentProfile.InfoBarStackedLayout)
                 ProfileManager.CurrentProfile.InfoBarSize = new Point(Width, Height);
+            else
+                _stackedPanel?.Arrange(Width, Height);
         }
 
         protected override void SetLockStatus(bool locked)
@@ -134,7 +195,10 @@ namespace ClassicUO.Game.UI.Gumps
             {
                 profile.InfoBarLocked = locked;
                 if (profile.InfoBarStackedLayout)
+                {
                     ShowBorder = false;
+                    _stackedPanel?.UpdateLock();
+                }
             }
         }
 

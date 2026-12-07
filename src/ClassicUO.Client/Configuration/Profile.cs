@@ -437,6 +437,8 @@ namespace ClassicUO.Configuration
 
         public bool ShowInfoBar { get; set => SetProperty(ref field, value); }
         public bool InfoBarStackedLayout { get; set => SetProperty(ref field, value); }
+        public bool InfoBarCompactVitals { get; set => SetProperty(ref field, value); }
+        public Point InfoBarStackedSize { get; set => SetProperty(ref field, value); }
         public List<InfoBarConsumable> InfoBarConsumables { get; set; } =
         [
             new(0x0E21, 0, ""), // Bandages
