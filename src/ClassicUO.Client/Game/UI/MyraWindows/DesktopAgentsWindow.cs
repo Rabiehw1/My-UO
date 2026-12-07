@@ -31,6 +31,7 @@ internal sealed class DesktopAgentsWindow
     private static volatile DesktopAgentsWindow? _instance;
 
     private const ulong RUNNING_CHECK_MS = 2000;
+    private const float WheelPixelsPerNotch = 48f;
 
     internal static bool HasInputFocus => _instance?._hasInputFocus == true;
 
@@ -67,6 +68,8 @@ internal sealed class DesktopAgentsWindow
     private RenderTarget2D? _frame;
     private Color[] _pixels = [];
     private MouseInfo _mouse = new() { Position = new Point(-1, -1) };
+    private ScrollViewer? _wheelViewer;
+    private float _wheelRemainder;
     private Rectangle _bounds;
     private int _selectedPage;
     private int _selectedAgent;
@@ -486,7 +489,8 @@ internal sealed class DesktopAgentsWindow
         }
 
         EnsureFrame(device, width, height);
-        _nextFrame = now + ((flags & SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS) != 0 ? 33UL : 200UL);
+        bool focused = (flags & (SDL_WindowFlags.SDL_WINDOW_INPUT_FOCUS | SDL_WindowFlags.SDL_WINDOW_MOUSE_FOCUS)) != 0;
+        _nextFrame = now + (!_events.IsEmpty ? 16UL : focused ? 33UL : 200UL);
 
         RenderTargetBinding[] previousTargets = device.GetRenderTargets();
         Viewport previousViewport = device.Viewport;
@@ -629,7 +633,9 @@ internal sealed class DesktopAgentsWindow
 
             case SDL_EventType.SDL_EVENT_MOUSE_WHEEL:
                 _mouse.Position = new Point((int)e.wheel.mouse_x, (int)e.wheel.mouse_y);
-                _mouse.Wheel += (e.wheel.direction == SDL_MouseWheelDirection.SDL_MOUSEWHEEL_FLIPPED ? -1 : 1) * e.wheel.y * 120;
+                float wheel = e.wheel.direction == SDL_MouseWheelDirection.SDL_MOUSEWHEEL_FLIPPED ? -e.wheel.y : e.wheel.y;
+                if (wheel != 0 && !ScrollUnderPointer(wheel))
+                    _mouse.Wheel += wheel * 120;
                 break;
 
             case SDL_EventType.SDL_EVENT_KEY_DOWN:
@@ -643,6 +649,65 @@ internal sealed class DesktopAgentsWindow
                         _desktop.OnChar(c);
                 break;
         }
+
+        return false;
+    }
+
+    private bool ScrollUnderPointer(float wheel)
+    {
+        for (int i = _desktop.Widgets.Count - 1; i >= 0; i--)
+        {
+            Widget root = _desktop.GetChild(i);
+            if (!root.Visible || !root.Enabled)
+                continue;
+
+            Widget? hit = root.HitTest(_mouse.Position);
+            if (hit == null && !root.IsModal && root != _desktop.ContextMenu)
+                continue;
+
+            for (Widget? widget = hit; widget != null; widget = widget.Parent)
+            {
+                // Leave the wheel with the editor when it accepts wheel input.
+                if (widget.Enabled && (widget is SpinButton || widget is Slider { WheelAdjustment: true }) &&
+                    (!widget.MouseWheelRequiresFocus || EditorHasFocus(widget)))
+                    return false;
+
+                if (widget is not ScrollViewer viewer)
+                    continue;
+
+                Point position = viewer.ScrollPosition;
+                int maximum = viewer.ScrollMaximum.Y;
+                if (wheel > 0 ? position.Y <= 0 : position.Y >= maximum)
+                    continue;
+
+                if (_wheelViewer != viewer)
+                {
+                    _wheelViewer = viewer;
+                    _wheelRemainder = 0;
+                }
+
+                float pixels = _wheelRemainder - wheel * WheelPixelsPerNotch;
+                int wholePixels = (int)pixels;
+                _wheelRemainder = pixels - wholePixels;
+                if (wholePixels != 0)
+                    viewer.ScrollPosition = new Point(position.X, Math.Clamp(position.Y + wholePixels, 0, maximum));
+
+                return true;
+            }
+
+            break;
+        }
+
+        _wheelViewer = null;
+        _wheelRemainder = 0;
+        return false;
+    }
+
+    private bool EditorHasFocus(Widget editor)
+    {
+        for (Widget? widget = _desktop.FocusedKeyboardWidget; widget != null; widget = widget.Parent)
+            if (widget == editor)
+                return true;
 
         return false;
     }
