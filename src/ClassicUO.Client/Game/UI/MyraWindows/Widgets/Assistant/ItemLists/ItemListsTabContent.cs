@@ -56,8 +56,7 @@ internal static partial class ItemListsTabContent
         var listPicker = new ListView { Height = 285, HorizontalAlignment = HorizontalAlignment.Stretch };
         // Long list names are cut at the edge instead of adding a sideways scroll bar.
         listPicker.ScrollViewer.ShowHorizontalScrollBar = false;
-        var name = new MyraInputBox { Width = 180, HintText = "List name" };
-        var status = new MyraLabel("", MyraLabel.TextStyle.P) { Visible = false };
+        var status = new MyraLabel("", MyraLabel.TextStyle.P) { Visible = false, Wrap = true, MaxWidth = 320 };
         var details = new VerticalStackPanel { Spacing = 6 };
         var entries = new ListView { Id = "item-table-rows" };
         var rowStyle = new ListBoxStyle(entries.ListBoxStyle);
@@ -98,24 +97,24 @@ internal static partial class ItemListsTabContent
         var addManual = Button("Add item", primary: true);
         var importCharacter = Button("Import from Character");
         names.Widgets.Add(listPicker);
-        names.Widgets.Add(name);
         names.Widgets.Add(listActions);
-        var create = Button("New list", () =>
+        var create = Button("New list", primary: true);
+        create.OnClick = () => PromptListName(create, "New list", "", TazLang.Get("add"), value =>
         {
-            Select(library.Create(name.Text ?? ""));
+            Select(library.Create(value));
             Report($"Created {selected!.Name}.");
-        }, primary: true);
+        });
         rename.OnClick = () =>
         {
-            if (selected == null || string.IsNullOrWhiteSpace(name.Text))
-            {
-                Report("Enter a list name to rename the selected list.");
+            if (selected is not { } list)
                 return;
-            }
 
-            selected.Name = library.AvailableName(name.Text, selected);
-            library.SaveChanges();
-            Select(selected);
+            PromptListName(rename, "Rename list", list.Name, TazLang.Get("mog_kw_save"), value =>
+            {
+                list.Name = library.AvailableName(value, list);
+                library.SaveChanges();
+                Select(list);
+            });
         };
         duplicate.OnClick = () =>
         {
@@ -334,11 +333,36 @@ internal static partial class ItemListsTabContent
         Select(selected);
         return root;
 
+        void PromptListName(Widget anchor, string title, string initialName, string action, Action<string> apply)
+        {
+            var input = new MyraInputBox { Text = initialName, Width = 215, HintText = "List name" };
+            var error = new MyraLabel("Enter a list name.", MyraLabel.TextStyle.P) { Visible = false };
+            var body = new VerticalStackPanel { Spacing = 4 };
+            body.Widgets.Add(input);
+            body.Widgets.Add(error);
+            input.TextChangedByUser += (_, _) => error.Visible = false;
+            interaction.ShowDialog(anchor, title, body, confirmed =>
+            {
+                if (confirmed)
+                    apply((input.Text ?? "").Trim());
+            }, () =>
+            {
+                error.Visible = string.IsNullOrWhiteSpace(input.Text);
+                return !error.Visible;
+            }, confirmText: action, preferredWidth: 270);
+        }
+
         void ShowEditor(Widget anchor, SharedItem? editing)
         {
             if (selected is not { } list)
                 return;
 
+            const int dialogWidth = 430;
+            int viewportWidth = anchor.Desktop?.BoundsFetcher().Width ?? ScaleHelper.LogicalWindowWidth;
+            const int inGameDialogWidth = 345;
+            int fieldWidth = interaction.IsDesktop
+                ? Math.Max(85, Math.Min(dialogWidth, viewportWidth - 32) - 142)
+                : Math.Max(85, Math.Min(inGameDialogWidth, viewportWidth - 52) - 120);
             var graphic = new MyraInputBox { Text = editing == null ? null : $"0x{editing.Graphic:X4}", HintText = "0x0000" };
             var hue = MyraInputBox.Hue(editing?.Hue ?? ushort.MaxValue, tooltip: "Enter a hue or -1 for any hue.");
             var itemName = new MyraInputBox { Text = editing?.Name ?? "" };
@@ -356,7 +380,7 @@ internal static partial class ItemListsTabContent
             var message = new MyraLabel("", MyraLabel.TextStyle.P) { Wrap = true, Visible = false };
             var fields = new MyraGrid { ColumnSpacing = 8, RowSpacing = 5 };
             fields.AddColumn(new Proportion(ProportionType.Pixels, 94));
-            fields.AddColumn(new Proportion(ProportionType.Fill));
+            fields.AddColumn(new Proportion(ProportionType.Pixels, fieldWidth));
             fields.AddRow(count: 7);
             AddField(0, "Item name", itemName);
             AddField(1, "Graphic ID", graphic);
@@ -366,8 +390,10 @@ internal static partial class ItemListsTabContent
             AddField(5, "Max amount", max);
             ScrollViewer? editor = null;
             var destinationRow = new MyraGrid { ColumnSpacing = 5 };
-            destinationRow.AddColumn(new Proportion(ProportionType.Fill));
-            destinationRow.AddColumn();
+            const int targetWidth = 62;
+            destination.Width = fieldWidth - targetWidth - destinationRow.ColumnSpacing;
+            destinationRow.AddColumn(new Proportion(ProportionType.Pixels, destination.Width.Value));
+            destinationRow.AddColumn(new Proportion(ProportionType.Pixels, targetWidth));
             destinationRow.AddWidget(destination, 0, 0);
             destinationRow.AddWidget(Button("Target", () => interaction.SelectTarget(target =>
             {
@@ -384,7 +410,7 @@ internal static partial class ItemListsTabContent
                 body.Widgets.Add(BuildCatalogSearch(graphic, itemName));
             body.Widgets.Add(fields);
             if (!interaction.IsDesktop)
-                editor = DialogBody(anchor, body, 345);
+                editor = DialogBody(anchor, body, inGameDialogWidth);
             SharedItem? updated = null;
             interaction.ShowDialog(anchor, editing == null ? "Add item" : "Edit item", editor ?? (Widget)body, confirmed =>
                 {
@@ -404,12 +430,13 @@ internal static partial class ItemListsTabContent
                     library.SaveChanges();
                     RefreshEntries(updated);
                     Report(editing == null ? "Item added." : "Item updated.");
-                }, Validate, confirmText: TazLang.Get(editing == null ? "add" : "mog_kw_save"), preferredWidth: 365);
+                }, Validate, confirmText: TazLang.Get(editing == null ? "add" : "mog_kw_save"), preferredWidth: dialogWidth);
 
             void AddField(int row, string label, Widget input)
             {
                 fields.AddWidget(new Label { Text = label, VerticalAlignment = VerticalAlignment.Center }, row, 0);
                 input.HorizontalAlignment = HorizontalAlignment.Stretch;
+                input.MaxWidth = fieldWidth;
                 fields.AddWidget(input, row, 1);
             }
 
@@ -457,13 +484,12 @@ internal static partial class ItemListsTabContent
                 choices = (library.Lists ?? []).Where(itemList => itemList != null).ToArray();
                 listPicker.Widgets.Clear();
                 foreach (SharedItemList itemList in choices)
-                    listPicker.Widgets.Add(new Label { Text = itemList.Name });
+                    listPicker.Widgets.Add(new Label { Text = itemList.Name, MaxWidth = interaction.IsDesktop ? 178 : 151, Tooltip = itemList.Name });
                 int index = Array.IndexOf(choices, list);
                 listPicker.SelectedIndex = index >= 0 ? index : null;
                 listPicker.Enabled = choices.Length > 0;
                 refreshing = false;
             }
-            ResetInput(name);
             ResetInput(filter);
             status.Visible = false;
             rename.Enabled = duplicate.Enabled = delete.Enabled = details.Visible = list != null;
@@ -732,10 +758,6 @@ internal static partial class ItemListsTabContent
     }
 
     /// <summary>
-    /// The item's name without a stack count: "52 Bandages" and "Bandages : 52" both become "Bandages".
-    /// The shard's name can hold an older count than the stack has now, so any count is removed, not just the current one.
-    /// </summary>
-    /// <summary>
     /// The entry's own name, or else the item's name from the game files, so imported lists without names stay readable.
     /// Falls back to the graphic ID only when the game files have no name either.
     /// </summary>
@@ -752,9 +774,13 @@ internal static partial class ItemListsTabContent
         return tileName.Length > 0 ? StringHelper.CapitalizeAllWords(tileName) : $"0x{item.Graphic:X4}";
     }
 
+    /// <summary>
+    /// The item's name without a stack count: "52 Bandages" and "Bandages : 52" both become "Bandages".
+    /// The shard's name can hold an older count than the stack has now, so any count is removed, not just the current one.
+    /// </summary>
     private static string NameWithoutAmount(Item item)
     {
-        string name = item.GetNormalizedName(showAmount: false);
+        string name = StringHelper.RemoveBaseFontTags(item.GetNormalizedName(showAmount: false)).Trim();
         name = LeadingAmountRegex().Replace(name, "");
         return TrailingAmountRegex().Replace(name, "").Trim();
     }
