@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Linq;
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using ClassicUO.Configuration;
@@ -77,7 +78,54 @@ internal static class MageCraftMenu
         };
     }
 
-    internal static int? FindReply(Gump gump, Func<string, bool> matchesLabel, bool pageSwitch = false, bool activePageOnly = false)
+    internal static readonly string[] BetaCategories =
+        ["Intellect & Might", "Protection", "Healing & Refresh", "Utility", "Mage Specialist", "Rebirth"];
+
+    internal static string PlainLabel(string text) =>
+        Regex.Replace(WebUtility.HtmlDecode(text), "<[^>]*>", " ").Trim();
+
+    internal static bool IsBetaCraftAction(string text) => MageCraftRecipe.Normalize(text) is "make new" or "make now";
+
+    internal static bool IsBetaMakePotion(string text, ushort graphic, int count) =>
+        (PlainLabel(text).Contains("potion", StringComparison.OrdinalIgnoreCase) &&
+         MageCraftRecipe.Normalize(text) is "make" or "craft") ||
+        (count == 2 && string.IsNullOrWhiteSpace(text) && graphic is >= 0x0F04 and <= 0x0F0D);
+
+    internal static (string Material, int Required, int Available)? BetaMaterial(string text)
+    {
+        Match row = Regex.Match(PlainLabel(text),
+            @"^(?<name>.+?)\s*[\[(](?<needed>[\d,]+)[\])]\s*--.*[\[(](?<available>[\d,]+)\s+available[\])]$",
+            RegexOptions.IgnoreCase);
+        return row.Success &&
+            int.TryParse(row.Groups["needed"].Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out int needed) &&
+            int.TryParse(row.Groups["available"].Value, NumberStyles.AllowThousands, CultureInfo.InvariantCulture, out int available)
+            ? (row.Groups["name"].Value.Trim(), needed, available) : null;
+    }
+
+    internal static int? FindBetaRecipeReply(Gump gump, MageCraftRecipe recipe)
+    {
+        Control? categoryHeader = Header("Categories"), selectionHeader = Header("Selections");
+        if (categoryHeader == null || selectionHeader == null || selectionHeader.X <= categoryHeader.X)
+            return null;
+
+        int divider = (categoryHeader.X + selectionHeader.X) / 2;
+        return FindReply(gump, recipe.Matches, activePageOnly: true, labelFilter: label => label.X >= divider);
+
+        Control? Header(string title) => gump.Children.OfType<Control>()
+            .FirstOrDefault(control => (control.Page == 0 || control.Page == Math.Max(1, gump.ActivePage)) &&
+                TextOf(control) is { } text && PlainLabel(text).Equals(title, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? TextOf(Control control) => control switch
+    {
+        Label label => label.Text,
+        CroppedText cropped => cropped.Text,
+        HtmlControl html => html.Text,
+        _ => null
+    };
+
+    internal static int? FindReply(Gump gump, Func<string, bool> matchesLabel, bool pageSwitch = false,
+        bool activePageOnly = false, Func<Control, bool>? labelFilter = null)
     {
         bool VisiblePage(Control control) => !activePageOnly || control.Page == 0 || control.Page == Math.Max(1, gump.ActivePage);
         var buttons = gump.FindControls<Button>()
@@ -87,13 +135,8 @@ internal static class MageCraftMenu
             .ToArray();
         double scale = ProfileManager.CurrentProfile?.ServerGumpScale ?? 1;
         var replies = gump.Children.OfType<Control>()
-            .Where(VisiblePage)
-            .Select(control => (Control: control, Text: control switch
-            {
-                Label label => label.Text,
-                HtmlControl html => html.Text,
-                _ => null
-            }))
+            .Where(control => VisiblePage(control) && (labelFilter == null || labelFilter(control)))
+            .Select(control => (Control: control, Text: TextOf(control)))
             .Where(row => row.Text != null && matchesLabel(row.Text))
             .Select(row =>
             {

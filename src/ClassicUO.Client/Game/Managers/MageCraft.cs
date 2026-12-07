@@ -16,7 +16,7 @@ namespace ClassicUO.Game.Managers;
 
 internal sealed class MageCraft(World world)
 {
-    private enum Step { Idle, Ready, Starter, Book, Circle, Result }
+    private enum Step { Idle, Ready, Starter, Book, Circle, BetaOpen, BetaRecipe, BetaMake, Result }
 
     private readonly Queue<(MageCraftRecipe Recipe, int Quantity)> _orders = new();
     private readonly Stack<(MageCraftRecipe Recipe, int Quantity)> _suspendedOrders = new();
@@ -47,6 +47,12 @@ internal sealed class MageCraft(World world)
     private static readonly TrainerBusyRule MeditationMessages = TrainerCatalog.Find("meditation")!.Busy!;
     private bool _repliedToMenu, _confirmedMenu, _unexpectedOutput, _liveOmega;
     private bool IsLiveRefreshElixir => _liveOmega && _recipe?.Name == MageCraftRecipes.GrandMageRefreshElixir;
+    private bool _betaOmega;
+    private bool BetaPotion => _betaOmega && _recipe is { Tool: MageCraftTool.Mortar or MageCraftTool.HeatingStand }
+        && !_legacyBetaTools.Contains(_recipe.Tool);
+    private readonly HashSet<MageCraftTool> _legacyBetaTools = new();
+    private Step _betaNextStep;
+    private readonly HashSet<string> _betaCategories = new(StringComparer.OrdinalIgnoreCase);
     private string? _lastIssue;
 
     internal bool IsLiveShard => MageCraftMenu.IsOmegaLive(world.ServerName, ProfileManager.CurrentProfile?.ServerName,
@@ -96,7 +102,9 @@ internal sealed class MageCraft(World world)
         _trainingMortar = mortar;
         _nextTrainingUse = 0;
         _closeToOmegaCrate = closeToOmegaCrate;
-        _liveOmega = IsLiveShard;
+        _betaOmega = BlacksmithTrainer.UsesBetaGump(world);
+        _legacyBetaTools.Clear();
+        _liveOmega = !_betaOmega && IsLiveShard;
         _made = _remaining = 0;
         _requested = training ? 1 : _orders.Sum(order => order.Quantity);
         _lastIssue = null;
@@ -155,6 +163,20 @@ internal sealed class MageCraft(World world)
             }
             if (!gump.IsDisposed)
             {
+                if (_step is Step.BetaOpen or Step.BetaRecipe or Step.BetaMake)
+                {
+                    _step = _betaNextStep;
+                    if (_step == Step.Result)
+                    {
+                        _repliedToMenu = true;
+                        AwaitResult();
+                        RecordTrainingUse();
+                    }
+                    else
+                        _deadline = Time.Ticks + 5000;
+                    gump.OnButtonClick(_pendingButton);
+                    return;
+                }
                 if (_step == Step.Circle)
                 {
                     AwaitSpellChoice();
@@ -214,6 +236,9 @@ internal sealed class MageCraft(World world)
                 Step.Circle => "The inscription menu did not offer the fourth circle.",
                 Step.Result when _recipe!.Tool == MageCraftTool.Spellbook && !_repliedToMenu => "The inscription menu did not offer Recall.",
                 Step.Result => "No matching output was confirmed.",
+                Step.BetaOpen => "The beta alchemy menu did not offer Make a potion.",
+                Step.BetaRecipe => "The beta alchemy menu did not show the recipe.",
+                Step.BetaMake => "The beta alchemy menu did not offer Make Now or Make New.",
                 _ => "The target cursor did not arrive."
             });
     }
@@ -247,6 +272,11 @@ internal sealed class MageCraft(World world)
 
         var supplies = BackpackItems(world.Player?.Backpack).ToArray();
         var tool = scroll ? world.Items.Get(bookSerial) : FindPotionTool(recipe.Tool);
+        if (BetaPotion)
+        {
+            BeginBetaPotion(recipe, tool, supplies);
+            return;
+        }
         string starterName = MageCraftRecipes.StarterFor(recipe, _liveOmega);
         var dependencies = MageCraftRecipes.PotionIngredients(recipe);
         var starterRecipe = dependencies.FirstOrDefault(ingredient => ingredient.Recipe.Matches(starterName)).Recipe;
@@ -350,6 +380,44 @@ internal sealed class MageCraft(World world)
             GameActions.UseSkill(23);
         else
             GameActions.DoubleClick(world, _tool, ignoreQueue: true);
+    }
+
+    private void BeginBetaPotion(MageCraftRecipe recipe, Item? tool, Item[] supplies)
+    {
+        if (tool == null)
+        {
+            if (!LookInUnopenedBags(supplies, scroll: false))
+                Skip($"Could not find {ToolName(recipe.Tool)}.");
+            return;
+        }
+
+        if (_training && Time.Ticks < _nextTrainingUse)
+        {
+            _nextAttempt = _nextTrainingUse;
+            return;
+        }
+
+        _tool = tool.Serial;
+        _starter = 0;
+        _starterRecipes = [];
+        _useStarterAt = 0;
+        (_outputGraphic, _outputHue) = (0, 0);
+        _repliedToMenu = _confirmedMenu = _unexpectedOutput = false;
+        _betaCategories.Clear();
+        _inventory.Clear();
+        _queried.Clear();
+        foreach (Item item in supplies)
+            _inventory[item.Serial] = Math.Max(1, (int)item.Amount);
+
+        _step = Step.BetaOpen;
+        _deadline = Time.Ticks + 5000;
+        Status = $"Selecting {recipe.Name} in the beta alchemy menu.";
+        if (_training && !_trainingToolUsed)
+        {
+            _trainingToolUsed = true;
+            _lastIssue = null;
+        }
+        GameActions.DoubleClick(world, _tool, ignoreQueue: true);
     }
 
     private void RecordTrainingUse()
@@ -526,8 +594,18 @@ internal sealed class MageCraft(World world)
 
     internal bool TryCursor(CursorTarget cursor, TargetType type)
     {
-        if (_step is not (Step.Starter or Step.Book) || cursor != CursorTarget.Object ||
-            type != TargetType.Neutral || Time.Ticks >= _deadline)
+        if (cursor != CursorTarget.Object || type != TargetType.Neutral || Time.Ticks >= _deadline)
+            return false;
+
+        if (_step == Step.BetaOpen && _pendingMenu == null)
+        {
+            _legacyBetaTools.Add(_recipe!.Tool);
+            world.TargetManager.CancelTarget(preserveAutoTarget: true);
+            NextAttempt();
+            return true;
+        }
+
+        if (_step is not (Step.Starter or Step.Book))
             return false;
 
         bool first = _step == Step.Starter;
@@ -562,6 +640,29 @@ internal sealed class MageCraft(World world)
 
     internal bool TryMenu(uint serial, ushort id, string title, int count, StackDataReader entries)
     {
+        if (_step == Step.BetaOpen && Time.Ticks < _deadline && _pendingMenu == null &&
+            title.Trim().Equals("What would you like to do?", StringComparison.OrdinalIgnoreCase))
+        {
+            (int Index, ushort Graphic, ushort Hue) choice = default;
+            for (int index = 1; index <= count; index++)
+            {
+                ushort graphic = entries.ReadUInt16BE(), hue = entries.ReadUInt16BE();
+                string label = entries.ReadASCII(entries.ReadUInt8());
+                if (!MageCraftMenu.IsBetaMakePotion(label, graphic, count))
+                    continue;
+                if (choice.Index != 0)
+                    return false;
+                choice = (index, graphic, hue);
+            }
+            if (choice.Index == 0)
+                return false;
+
+            _step = Step.BetaRecipe;
+            _deadline = Time.Ticks + 5000;
+            AsyncNetClient.Socket.Send_MenuResponse(serial, id, (ushort)choice.Index, choice.Graphic, choice.Hue);
+            return true;
+        }
+
         bool circle = _step == Step.Circle && _pendingMenu == null && Time.Ticks < _deadline;
         if (!circle && !CanReply)
             return false;
@@ -656,6 +757,13 @@ internal sealed class MageCraft(World world)
 
     private void OnGump(Gump gump, string[] text)
     {
+        if (BetaPotion)
+        {
+            if (_pendingMenu == null && Time.Ticks < _deadline && gump.World == world && gump.IsFromServer)
+                OnBetaGump(gump, text);
+            return;
+        }
+
         if (IsLiveRefreshElixir || _step is not (Step.Circle or Step.Result) || _pendingMenu != null || _confirmedMenu || Time.Ticks >= _deadline ||
             gump.World != world || !gump.IsFromServer)
             return;
@@ -703,6 +811,70 @@ internal sealed class MageCraft(World world)
         }
         _pendingMenu = gump;
         _pendingButton = id;
+    }
+
+    private void OnBetaGump(Gump gump, string[] text)
+    {
+        MageCraftRecipe recipe = _recipe!;
+        bool MatchesRecipe(string label) => recipe.Matches(label);
+        if (_step is Step.BetaOpen or Step.BetaRecipe)
+        {
+            if (!text.Any(label => MageCraftRecipe.Normalize(label) is "alchemy menu plus" or "alchemy menu"))
+                return;
+
+            if (MageCraftMenu.FindBetaRecipeReply(gump, recipe) is int recipeButton)
+            {
+                QueueBetaReply(recipeButton, Step.BetaMake);
+                return;
+            }
+
+            foreach (string category in MageCraftMenu.BetaCategories)
+            {
+                if (_betaCategories.Contains(category) ||
+                    MageCraftMenu.FindReply(gump, label => MageCraftMenu.PlainLabel(label).Equals(category,
+                        StringComparison.OrdinalIgnoreCase), activePageOnly: true) is not int categoryButton)
+                    continue;
+
+                _betaCategories.Add(category);
+                QueueBetaReply(categoryButton, Step.BetaRecipe);
+                return;
+            }
+
+            Skip("The beta alchemy menu no longer offers this potion.", tryNextRecipe: true);
+        }
+        else if (_step == Step.BetaMake && text.Any(MatchesRecipe) &&
+                 MageCraftMenu.FindReply(gump, MageCraftMenu.IsBetaCraftAction, activePageOnly: true) is int makeButton)
+        {
+            foreach (string line in text)
+            {
+                if (MageCraftMenu.BetaMaterial(line) is not { } stock || stock.Available >= stock.Required)
+                    continue;
+
+                MageCraftRecipe? ingredient = MageCraftRecipes.PotionIngredients(recipe)
+                    .Select(row => row.Recipe).FirstOrDefault(candidate => candidate.Matches(stock.Material));
+                if (ingredient == null || ingredient == recipe || _suspendedOrders.Any(order => order.Recipe == ingredient))
+                {
+                    Skip($"Missing {stock.Material} ({stock.Available} of {stock.Required} available).", tryNextRecipe: true);
+                    return;
+                }
+
+                _suspendedOrders.Push((recipe, _remaining));
+                _recipe = ingredient;
+                _remaining = stock.Required - stock.Available;
+                _failures = 0;
+                NextAttempt();
+                return;
+            }
+
+            QueueBetaReply(makeButton, Step.Result);
+        }
+
+        void QueueBetaReply(int button, Step next)
+        {
+            _pendingMenu = gump;
+            _pendingButton = button;
+            _betaNextStep = next;
+        }
     }
 
     private int CountNewOutput()

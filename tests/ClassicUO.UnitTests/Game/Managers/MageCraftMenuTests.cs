@@ -7,6 +7,25 @@ namespace ClassicUO.UnitTests.Game.Managers;
 
 public sealed class MageCraftMenuTests
 {
+    [Theory]
+    [InlineData("Dragon's Blood (1) -- Dragon's Blood (9988 available)", "Dragon's Blood", 1, 9988)]
+    [InlineData("Greater Strength Potion [2] -- Greater Strength Potion [1,250 available]", "Greater Strength Potion", 2, 1250)]
+    [InlineData("Empty Bottle (1) -- Empty Bottle (0 available)", "Empty Bottle", 1, 0)]
+    public void ReadsBetaShardMaterialAvailability(string row, string material, int required, int available)
+    {
+        Assert.Equal((material, required, available), MageCraftMenu.BetaMaterial(row).GetValueOrDefault());
+    }
+
+    [Theory]
+    [InlineData("", 0x0F07, 2, true)]
+    [InlineData("", 0x0F07, 3, false)]
+    [InlineData("", 0x0E9B, 2, false)]
+    [InlineData("Make a potion", 0x0F07, 2, true)]
+    public void IdentifiesPotionActionInBetaToolMenu(string label, ushort art, int count, bool expected)
+    {
+        Assert.Equal(expected, MageCraftMenu.IsBetaMakePotion(label, art, count));
+    }
+
     [Fact]
     public void EveryMortarRecipeHasAnAlchemyTrainingFamilyAndReagentAmount()
     {

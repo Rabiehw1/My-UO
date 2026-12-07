@@ -9,9 +9,11 @@ namespace ClassicUO.Game.UI.Controls
     public class CroppedText : Control
     {
         private readonly RenderedText _gameText;
+        internal string Text { get; }
 
         public CroppedText(string text, ushort hue, int maxWidth = 0)
         {
+            Text = text;
             _gameText = RenderedText.Create
             (
                 text,
