@@ -40,7 +40,8 @@ namespace ClassicUO.Game.GameObjects
         public Skill[] Skills { get; }
         public override bool InWarMode { get; set; }
         public IReadOnlyDictionary<BuffIconType, BuffIcon> BuffIcons => _buffIcons;
-        internal bool HasReceivedBlessUpdate { get; private set; }
+        private readonly HashSet<BuffIconType> _receivedBuffUpdates = new();
+        internal bool HasReceivedBuffUpdate(BuffIconType type) => _receivedBuffUpdates.Contains(type);
 
         public ref Ability PrimaryAbility => ref Abilities[0];
         public ref Ability SecondaryAbility => ref Abilities[1];
@@ -290,8 +291,7 @@ namespace ClassicUO.Game.GameObjects
         {
             var buff = new BuffIcon(type, graphic, time, text, title);
             _buffIcons[type] = buff;
-            if (type == BuffIconType.Bless)
-                HasReceivedBlessUpdate = true;
+            _receivedBuffUpdates.Add(type);
 
             if (ProfileManager.CurrentProfile.UseImprovedBuffBar)
                 UIManager.ForEach<ImprovedBuffGump>(g => g.AddBuff(buff));
@@ -303,8 +303,7 @@ namespace ClassicUO.Game.GameObjects
 
         public void RemoveBuff(BuffIconType graphic)
         {
-            if (graphic == BuffIconType.Bless)
-                HasReceivedBlessUpdate = true;
+            _receivedBuffUpdates.Add(graphic);
 
             if (_buffIcons.TryGetValue(graphic, out BuffIcon ev))
             {

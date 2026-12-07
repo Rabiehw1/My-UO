@@ -165,28 +165,60 @@ public static class InfoBarsTab
         locked.BeforeRender += _ => locked.IsChecked = profile.InfoBarLocked;
         panel.Widgets.Add(locked);
 
-        panel.Widgets.Add(new MyraLabel(TazLang.Get("infobar_consumables"), MyraLabel.TextStyle.P));
-        var supplies = new HorizontalStackPanel { Spacing = 6 };
-        supplies.Widgets.Add(CounterPicker(profile, InfoBarConsumableCatalog.Bandages, "healingassistant_bandages"));
-        supplies.Widgets.Add(CounterPicker(profile, InfoBarConsumableCatalog.Arrows, "infobar_arrows"));
-        panel.Widgets.Add(supplies);
+        var vitals = new HorizontalStackPanel { Spacing = 6 };
+        vitals.Widgets.Add(VitalPicker(profile.InfoBarShowHealth, value => profile.InfoBarShowHealth = value, "infobar_health"));
+        vitals.Widgets.Add(VitalPicker(profile.InfoBarShowMana, value => profile.InfoBarShowMana = value, "mana"));
+        vitals.Widgets.Add(VitalPicker(profile.InfoBarShowStamina, value => profile.InfoBarShowStamina = value, "stamina"));
+        panel.Widgets.Add(vitals);
 
-        panel.Widgets.Add(new MyraLabel(TazLang.Get("reagents"), MyraLabel.TextStyle.P));
-        var reagents = InfoBarConsumableCatalog.Reagents;
-        for (int i = 0; i < reagents.Length; i += 2)
+        AddCounters("infobar_consumables",
+        [
+            (InfoBarConsumableCatalog.Bandages, "healingassistant_bandages"),
+            (InfoBarConsumableCatalog.Gold, "gold")
+        ]);
+        panel.Widgets.Add(new MyraLabel(TazLang.Get("infobar_ammunition"), MyraLabel.TextStyle.P));
+        var ammo = InfoBarConsumableCatalog.Ammunition;
+        for (int i = 0; i < ammo.Length; i += 2)
         {
             var row = new HorizontalStackPanel { Spacing = 6 };
-            row.Widgets.Add(CounterPicker(profile, reagents[i].Graphic, reagents[i].NameKey));
-            row.Widgets.Add(CounterPicker(profile, reagents[i + 1].Graphic, reagents[i + 1].NameKey));
+            row.Widgets.Add(CounterPicker(profile, ammo[i].Graphic, ammo[i].NameKey, ammo[i].Key));
+            if (i + 1 < ammo.Length)
+                row.Widgets.Add(CounterPicker(profile, ammo[i + 1].Graphic, ammo[i + 1].NameKey, ammo[i + 1].Key));
             panel.Widgets.Add(row);
         }
+
+        AddCounters("reagents", InfoBarConsumableCatalog.Reagents);
+        AddCounters("infobar_pagan_reagents", InfoBarConsumableCatalog.PaganReagents);
+
+        void AddCounters(string heading, (ushort Graphic, string NameKey)[] counters)
+        {
+            panel.Widgets.Add(new MyraLabel(TazLang.Get(heading), MyraLabel.TextStyle.P));
+            for (int i = 0; i < counters.Length; i += 2)
+            {
+                var row = new HorizontalStackPanel { Spacing = 6 };
+                row.Widgets.Add(CounterPicker(profile, counters[i].Graphic, counters[i].NameKey));
+                if (i + 1 < counters.Length)
+                    row.Widgets.Add(CounterPicker(profile, counters[i + 1].Graphic, counters[i + 1].NameKey));
+                panel.Widgets.Add(row);
+            }
+        }
+
+        MyraCheckButton VitalPicker(bool initial, System.Action<bool> set, string key) =>
+            MyraCheckButton.CreateWithCallback(initial, value =>
+            {
+                set(value);
+                UIManager.GetGump<InfoBarGump>()?.ResetItems();
+                profile.Save();
+            }, TazLang.Get(key));
 
         return panel;
     }
 
-    private static MyraCheckButton CounterPicker(Profile profile, ushort graphic, string nameKey)
+    private static MyraCheckButton CounterPicker(Profile profile, ushort graphic, string nameKey, string? ammoKey = null)
     {
-        bool Matches(InfoBarConsumable counter) => counter is { Hue: 0 } && counter.Graphic == graphic;
+        bool Matches(InfoBarConsumable counter) => counter != null && (ammoKey != null
+            ? InfoBarConsumableCatalog.AmmoKey(counter) == ammoKey
+            : counter.Hue == 0 && counter.Graphic == graphic);
         bool IsTracked() => profile.InfoBarConsumables?.Exists(Matches) == true;
 
         var picker = MyraCheckButton.CreateWithCallback(IsTracked(), selected =>
@@ -196,7 +228,7 @@ public static class InfoBarsTab
 
             profile.InfoBarConsumables ??= [];
             if (selected)
-                profile.InfoBarConsumables.Add(new InfoBarConsumable(graphic, 0, ""));
+                profile.InfoBarConsumables.Add(new InfoBarConsumable(graphic, 0, "") { AmmoName = ammoKey });
             else
                 profile.InfoBarConsumables.RemoveAll(Matches);
 

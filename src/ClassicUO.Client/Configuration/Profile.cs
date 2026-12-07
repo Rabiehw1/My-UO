@@ -437,6 +437,9 @@ namespace ClassicUO.Configuration
 
         public bool ShowInfoBar { get; set => SetProperty(ref field, value); }
         public bool InfoBarStackedLayout { get; set => SetProperty(ref field, value); }
+        public bool InfoBarShowHealth { get; set => SetProperty(ref field, value); } = true;
+        public bool InfoBarShowMana { get; set => SetProperty(ref field, value); } = true;
+        public bool InfoBarShowStamina { get; set => SetProperty(ref field, value); } = true;
         public bool InfoBarCompactVitals { get; set => SetProperty(ref field, value); }
         public Point InfoBarStackedSize { get; set => SetProperty(ref field, value); }
         public List<InfoBarConsumable> InfoBarConsumables { get; set; } =

@@ -16,7 +16,8 @@ namespace ClassicUO.Game.UI.Gumps
         private Button _button;
         private bool _horizontal;
         private int _lastViewportWidth, _lastViewportHeight;
-        private long _restoredBlessExpiry;
+        private readonly record struct SavedBuff(ushort Graphic, string Title, string Text, long Expiry);
+        private readonly Dictionary<BuffIconType, SavedBuff> _restoredBuffs = new();
         private BraidedGoldResizeGrip _resizeGrip;
         private readonly List<CoolDownBar> _bars = new();
         private ushort _graphic = 2091;
@@ -42,11 +43,17 @@ namespace ClassicUO.Game.UI.Gumps
 
         public void AddBuff(BuffIcon icon)
         {
-            if (icon == null || !IsPositiveBuff(icon.Type) && !TryGetShardBuffArt(icon.Title, out _))
+            if (icon == null)
                 return;
 
-            if (icon.Type == BuffIconType.Bless)
-                _restoredBlessExpiry = 0;
+            if (!IsPositiveBuff(icon.Type) && !TryGetShardBuffArt(icon.Title, out _))
+            {
+                if (_restoredBuffs.ContainsKey(icon.Type))
+                    RemoveBuff(icon.Type);
+                return;
+            }
+
+            _restoredBuffs.Remove(icon.Type);
 
             var bar = new CoolDownBar(World, TimeSpan.FromMilliseconds(icon.Timer - Time.Ticks),
                 (icon.Title ?? string.Empty).Replace("<br>", " "), ProfileManager.CurrentProfile.ImprovedBuffBarHue,
@@ -134,8 +141,7 @@ namespace ClassicUO.Game.UI.Gumps
 
         public void RemoveBuff(BuffIconType type)
         {
-            if (type == BuffIconType.Bless)
-                _restoredBlessExpiry = 0;
+            _restoredBuffs.Remove(type);
 
             foreach (CoolDownBar bar in _bars)
                 if (bar.buffIconType == type)
@@ -153,8 +159,13 @@ namespace ClassicUO.Game.UI.Gumps
 
         public override void PreDraw()
         {
-            if (_restoredBlessExpiry != 0 && World.Player is not { IsDead: false, HasReceivedBlessUpdate: false })
-                RemoveBuff(BuffIconType.Bless);
+            if (_restoredBuffs.Count != 0 && World.Player is not { IsDead: false })
+            {
+                _restoredBuffs.Clear();
+                foreach (CoolDownBar bar in _bars)
+                    if (bar.IsEstimated)
+                        bar.Dispose();
+            }
 
             base.PreDraw();
             if (_bars.RemoveAll(bar => bar.IsDisposed) != 0 ||
@@ -265,7 +276,7 @@ namespace ClassicUO.Game.UI.Gumps
 
             writer.WriteAttributeString("graphic", _graphic.ToString());
             writer.WriteAttributeString("horizontal", _horizontal.ToString());
-            SaveBlessTimer(writer);
+            SaveBuffTimers(writer);
         }
 
         public override void Restore(XmlElement xml)
@@ -274,7 +285,7 @@ namespace ClassicUO.Game.UI.Gumps
 
             _graphic = ushort.Parse(xml.GetAttribute("graphic"));
             _horizontal = bool.TryParse(xml.GetAttribute("horizontal"), out bool horizontal) && horizontal;
-            RestoreBlessTimer(xml);
+            RestoreBuffTimers(xml);
             // The persisted Y coordinate is the handle anchor; the profile loader sets
             // it after Restore returns. Lay out the rows relative to it on the next update.
             _button.Y = 0;
@@ -282,41 +293,83 @@ namespace ClassicUO.Game.UI.Gumps
             RequestUpdateContents();
         }
 
-        private void SaveBlessTimer(XmlTextWriter writer)
+        private void SaveBuffTimers(XmlTextWriter writer)
         {
             if (World.Player is not { IsDead: false } player)
                 return;
 
             long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            long expiry = player.HasReceivedBlessUpdate ? 0 : _restoredBlessExpiry;
-            if (player.BuffIcons.TryGetValue(BuffIconType.Bless, out BuffIcon bless) && bless.Timer != uint.MaxValue)
-                expiry = now + bless.Timer - Time.Ticks;
+            long ticks = Time.Ticks;
+            var saved = new Dictionary<BuffIconType, SavedBuff>();
+            foreach (var (type, estimate) in _restoredBuffs)
+                if (estimate.Expiry > now && !player.HasReceivedBuffUpdate(type))
+                    saved[type] = estimate;
 
-            if (expiry > now)
+            foreach (var (type, icon) in player.BuffIcons)
+                if (icon.Timer != uint.MaxValue && icon.Timer > ticks
+                    && (IsPositiveBuff(type) || TryGetShardBuffArt(icon.Title, out _)))
+                    saved[type] = new SavedBuff(icon.Graphic, icon.Title, icon.Text, now + icon.Timer - ticks);
+
+            if (saved.Count == 0)
+                return;
+
+            writer.WriteAttributeString("buffCharacter", player.Serial.ToString());
+            foreach (var (type, buff) in saved)
             {
-                writer.WriteAttributeString("blessCharacter", player.Serial.ToString());
-                writer.WriteAttributeString("blessExpiry", expiry.ToString());
+                writer.WriteStartElement("buff");
+                writer.WriteAttributeString("type", ((ushort)type).ToString());
+                writer.WriteAttributeString("graphic", buff.Graphic.ToString());
+                writer.WriteAttributeString("title", buff.Title);
+                writer.WriteAttributeString("text", buff.Text);
+                writer.WriteAttributeString("expiry", buff.Expiry.ToString());
+                writer.WriteEndElement();
             }
         }
 
-        private void RestoreBlessTimer(XmlElement xml)
+        private void RestoreBuffTimers(XmlElement xml)
         {
-            // This estimate only lives on the buff bar. Gameplay consumers still use the shard's buff list.
-            if (World.Player is not { IsDead: false, HasReceivedBlessUpdate: false } player ||
-                !uint.TryParse(xml.GetAttribute("blessCharacter"), out uint serial) || serial != player.Serial ||
-                !long.TryParse(xml.GetAttribute("blessExpiry"), out long expiry))
+            // Estimates stay on the buff bar. Gameplay consumers use the shard's live buff list.
+            if (World.Player is not { IsDead: false } player)
                 return;
 
-            long remaining = expiry - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            if (remaining <= 0 || remaining > ushort.MaxValue * 1000L)
-                return;
+            long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            if (uint.TryParse(xml.GetAttribute("buffCharacter"), out uint serial) && serial == player.Serial)
+            {
+                foreach (XmlNode node in xml.ChildNodes)
+                {
+                    if (node is not XmlElement { Name: "buff" } entry
+                        || !ushort.TryParse(entry.GetAttribute("type"), out ushort type)
+                        || !ushort.TryParse(entry.GetAttribute("graphic"), out ushort graphic)
+                        || !long.TryParse(entry.GetAttribute("expiry"), out long expiry))
+                        continue;
 
-            _restoredBlessExpiry = expiry;
-            var bar = new CoolDownBar(World, TimeSpan.FromMilliseconds(remaining), TazLang.Get("assistant_braided_bless"),
-                ProfileManager.CurrentProfile.ImprovedBuffBarHue, 0, 0, ushort.MaxValue, BuffIconType.Bless, true,
-                BraidedGoldIcon.Bless, untimed: false) { IsEstimated = true };
-            bar.SetTooltip(TazLang.Get("assistant_braided_bless_estimate"));
-            AddCard(bar);
+                    RestoreEstimate((BuffIconType)type,
+                        new SavedBuff(graphic, entry.GetAttribute("title"), entry.GetAttribute("text"), expiry));
+                }
+            }
+            else if (uint.TryParse(xml.GetAttribute("blessCharacter"), out serial) && serial == player.Serial
+                     && long.TryParse(xml.GetAttribute("blessExpiry"), out long legacyExpiry))
+            {
+                RestoreEstimate(BuffIconType.Bless,
+                    new SavedBuff(ushort.MaxValue, TazLang.Get("assistant_braided_bless"), "", legacyExpiry));
+            }
+
+            void RestoreEstimate(BuffIconType type, SavedBuff buff)
+            {
+                if (buff.Expiry <= now || buff.Expiry > now + ushort.MaxValue * 1000L
+                    || player.HasReceivedBuffUpdate(type) || player.BuffIcons.ContainsKey(type)
+                    || !IsPositiveBuff(type) && !TryGetShardBuffArt(buff.Title, out _))
+                    return;
+
+                _restoredBuffs[type] = buff;
+                var bar = new CoolDownBar(World, TimeSpan.FromMilliseconds(buff.Expiry - now),
+                    (buff.Title ?? string.Empty).Replace("<br>", " "), ProfileManager.CurrentProfile.ImprovedBuffBarHue,
+                    0, 0, buff.Graphic, type, true, IconArt(type) ?? ShardBuffArt(buff.Title), untimed: false)
+                    { IsEstimated = true };
+                string estimate = TazLang.Get("assistant_braided_buff_estimate");
+                bar.SetTooltip(string.IsNullOrEmpty(buff.Text) ? estimate : $"{estimate}<br>{buff.Text}");
+                AddCard(bar);
+            }
         }
 
         public override GumpType GumpType => GumpType.Buff;

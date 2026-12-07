@@ -49,4 +49,33 @@ public sealed class InfoBarConsumablesTests
         Assert.Equal(0, counts[((ushort)0x0F88, 0)]);
         Assert.Equal(4, counts.Count);
     }
+
+    [Fact]
+    public void CountsSelectedAmmunitionSeparatelyEvenWithSharedArt()
+    {
+        Client.UnitTestingActive = true;
+        var world = new World();
+        var backpack = new Item(world);
+        backpack.PushToBack(new Item(world) { Graphic = 0x0F3F, Amount = 10 });
+        backpack.PushToBack(new Item(world) { Graphic = 0x0F3F, Amount = 12, OPLName = "<BASEFONT>12 Ice Arrows</BASEFONT>" });
+        backpack.PushToBack(new Item(world) { Graphic = 0x0F3F, Amount = 13, Name = "Fire Arrow" });
+        backpack.PushToBack(new Item(world) { Graphic = 0x1BFB, Amount = 14, Name = "Crossbow Bolts" });
+        backpack.PushToBack(new Item(world) { Graphic = 0x1BFB, Amount = 15, Name = "Thunder Bolts" });
+        var counts = new Dictionary<string, long>
+        {
+            ["arrow"] = 0,
+            ["ice arrow"] = 0,
+            ["fire arrow"] = 0,
+            ["bolt"] = 0,
+            ["thunder bolt"] = 0
+        };
+
+        StackedInfoBarPanel.CountContents(backpack, new(), counts);
+
+        Assert.Equal(10, counts["arrow"]);
+        Assert.Equal(12, counts["ice arrow"]);
+        Assert.Equal(13, counts["fire arrow"]);
+        Assert.Equal(14, counts["bolt"]);
+        Assert.Equal(15, counts["thunder bolt"]);
+    }
 }

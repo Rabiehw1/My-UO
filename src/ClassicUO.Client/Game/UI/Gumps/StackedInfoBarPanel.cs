@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using ClassicUO.Assets;
 using ClassicUO.Configuration;
 using ClassicUO.Game.GameObjects;
@@ -42,16 +43,18 @@ internal sealed class StackedInfoBarPanel : Control
     private readonly Profile _profile;
     private readonly Action<object> _counterTarget;
     private readonly Vital _health, _mana, _stamina;
+    private readonly Vital[] _vitals;
     private readonly StripButton _add, _previous, _next;
     private readonly ResizeGrip _resize;
     private readonly List<CounterTile> _tiles = new();
     private readonly Dictionary<(ushort Graphic, ushort Hue), long> _counts = new();
+    private readonly Dictionary<string, long> _ammoCounts = new();
     private readonly bool _compact;
     private int _firstCounter, _visibleCount;
     private uint _nextCountAt;
 
     private int VitalWidth => _compact ? CompactVitalWidth : FullVitalWidth;
-    private int CounterStart => Padding * 3 + VitalWidth;
+    private int CounterStart => _vitals.Length == 0 ? Padding : Padding * 3 + VitalWidth;
     private int MinimumWidth => CounterStart + TileWidth + ToolbarWidth;
     private int MinimumHeight => _compact ? CompactHeight : FullHeight;
 
@@ -71,6 +74,10 @@ internal sealed class StackedInfoBarPanel : Control
         _health = Add(new Vital(TazLang.Get("infobar_health"), HealthRed, VitalWidth, _compact));
         _mana = Add(new Vital(TazLang.Get("mana"), ManaBlue, VitalWidth, _compact));
         _stamina = Add(new Vital(TazLang.Get("stamina"), StaminaAmber, VitalWidth, _compact));
+        _health.IsVisible = profile.InfoBarShowHealth;
+        _mana.IsVisible = profile.InfoBarShowMana;
+        _stamina.IsVisible = profile.InfoBarShowStamina;
+        _vitals = new[] { _health, _mana, _stamina }.Where(vital => vital.IsVisible).ToArray();
         _add = Add(new StripButton("+", 20, 19, TazLang.Get("infobar_add_counter"), BeginTarget));
         _previous = Add(new StripButton("<", 17, 16, TazLang.Get("infobar_previous_counters"), () => ScrollCounters(-1)));
         _next = Add(new StripButton(">", 17, 16, TazLang.Get("infobar_next_counters"), () => ScrollCounters(1)));
@@ -94,11 +101,11 @@ internal sealed class StackedInfoBarPanel : Control
     internal void Arrange(int width, int height)
     {
         (Width, Height) = (width, height);
-        int step = Math.Max(Vital.RowHeight, (Height - Padding * 2) / 3);
-        int vitalTop = (Height - Vital.RowHeight - step * 2) / 2;
-        _health.Location = new Point(Padding, vitalTop);
-        _mana.Location = new Point(Padding, vitalTop + step);
-        _stamina.Location = new Point(Padding, vitalTop + step * 2);
+        for (int i = 0; i < _vitals.Length; i++)
+        {
+            int rowHeight = (Height - Padding * 2) / _vitals.Length;
+            _vitals[i].Location = new Point(Padding, Padding + i * rowHeight + (rowHeight - Vital.RowHeight) / 2);
+        }
         int toolsX = Width - ToolbarWidth + 2;
         _add.Location = new Point(toolsX, Padding);
         _previous.Location = new Point(toolsX, Height - Padding - _previous.Height);
@@ -171,7 +178,8 @@ internal sealed class StackedInfoBarPanel : Control
         DrawRect(batcher, x, y, Width, Height, Color.Black, 0.64f);
         batcher.DrawRectangle(SolidColorTextureCache.GetTexture(Bronze), x, y, Width - 1, Height - 1,
             ShaderHueTranslator.GetHueVector(0));
-        DrawRect(batcher, x + CounterStart - Padding, y + Padding, 1, Height - Padding * 2, Divider);
+        if (_vitals.Length > 0)
+            DrawRect(batcher, x + CounterStart - Padding, y + Padding, 1, Height - Padding * 2, Divider);
         return base.Draw(batcher, x, y);
     }
 
@@ -206,14 +214,18 @@ internal sealed class StackedInfoBarPanel : Control
         }
 
         var itemType = GetItemType(item);
-        if (_profile.InfoBarConsumables.Exists(counter => counter != null && (counter.Graphic, counter.Hue) == itemType))
+        string? ammoKey = InfoBarConsumableCatalog.AmmoKey(
+            string.IsNullOrWhiteSpace(item.OPLName) ? item.Name : item.OPLName, itemType.Graphic, itemType.Hue);
+        if (_profile.InfoBarConsumables.Exists(counter => counter != null && (ammoKey != null
+            ? InfoBarConsumableCatalog.AmmoKey(counter) == ammoKey
+            : InfoBarConsumableCatalog.AmmoKey(counter) == null && (counter.Graphic, counter.Hue) == itemType)))
         {
             GameActions.Print(World, TazLang.Get("infobar_counter_duplicate"), Constants.HUE_WARN);
             return;
         }
 
         string label = InfoBarConsumableCatalog.CleanLabel(item.GetNormalizedName(showAmount: false), item.Amount);
-        _profile.InfoBarConsumables.Add(new InfoBarConsumable(itemType.Graphic, itemType.Hue, label));
+        _profile.InfoBarConsumables.Add(new InfoBarConsumable(itemType.Graphic, itemType.Hue, label) { AmmoName = ammoKey });
         _owner.RefreshStackedCounters();
         _firstCounter = Math.Max(0, _tiles.Count - _visibleCount);
         ArrangeCounters();
@@ -249,17 +261,27 @@ internal sealed class StackedInfoBarPanel : Control
     private void RefreshCounts(Item? backpack)
     {
         _counts.Clear();
+        _ammoCounts.Clear();
         foreach (CounterTile tile in _tiles)
-            _counts[tile.ItemType] = 0;
+        {
+            if (tile.AmmoKey is { } key)
+                _ammoCounts[key] = 0;
+            else
+                _counts[tile.ItemType] = 0;
+        }
 
-        if (_counts.Count > 0 && backpack != null)
-            CountContents(backpack, _counts);
+        if ((_counts.Count > 0 || _ammoCounts.Count > 0) && backpack != null)
+            CountContents(backpack, _counts, _ammoCounts.Count > 0 ? _ammoCounts : null);
+
+        if (_counts.ContainsKey((InfoBarConsumableCatalog.Gold, 0)))
+            _counts[(InfoBarConsumableCatalog.Gold, 0)] = World.Player?.Gold ?? 0;
 
         foreach (CounterTile tile in _tiles)
-            tile.Refresh(_counts[tile.ItemType]);
+            tile.Refresh(tile.AmmoKey is { } key ? _ammoCounts[key] : _counts[tile.ItemType]);
     }
 
-    internal static void CountContents(Item container, Dictionary<(ushort Graphic, ushort Hue), long> counts)
+    internal static void CountContents(Item container, Dictionary<(ushort Graphic, ushort Hue), long> counts,
+        Dictionary<string, long>? ammunition = null)
     {
         for (LinkedObject child = container.Items; child != null; child = child.Next)
         {
@@ -267,11 +289,20 @@ internal sealed class StackedInfoBarPanel : Control
                 continue;
 
             var itemType = GetItemType(item);
+            int amount = Math.Max(1, (int)item.Amount);
             if (counts.TryGetValue(itemType, out long count))
-                counts[itemType] = count + Math.Max(1, (int)item.Amount);
+                counts[itemType] = count + amount;
+
+            if (ammunition != null)
+            {
+                string name = string.IsNullOrWhiteSpace(item.OPLName) ? item.Name : item.OPLName;
+                if (InfoBarConsumableCatalog.AmmoKey(name, itemType.Graphic, itemType.Hue) is { } key
+                    && ammunition.TryGetValue(key, out long ammoCount))
+                    ammunition[key] = ammoCount + amount;
+            }
 
             if (item.Items != null)
-                CountContents(item, counts);
+                CountContents(item, counts, ammunition);
         }
     }
 
@@ -384,6 +415,7 @@ internal sealed class StackedInfoBarPanel : Control
     private sealed class CounterTile : Control
     {
         internal (ushort Graphic, ushort Hue) ItemType { get; }
+        internal string? AmmoKey { get; }
         private readonly TextBox _quantity;
         private long _lastCount = -1;
 
@@ -396,6 +428,7 @@ internal sealed class StackedInfoBarPanel : Control
             CanMove = true;
             WantUpdateSize = false;
             ItemType = (counter.Graphic, counter.Hue);
+            AmmoKey = InfoBarConsumableCatalog.AmmoKey(counter);
             string label = InfoBarConsumableCatalog.CounterLabel(counter);
 
             const int iconSize = 18;
