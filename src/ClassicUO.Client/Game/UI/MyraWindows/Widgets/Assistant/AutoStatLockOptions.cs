@@ -1,14 +1,15 @@
 using System;
 using ClassicUO.Configuration;
-using ClassicUO.Game;
 using ClassicUO.Game.Managers;
 using Myra.Graphics2D.UI;
 
-namespace ClassicUO.Game.UI.MyraWindows.Widgets.Assistant.Agents;
+namespace ClassicUO.Game.UI.MyraWindows.Widgets.Assistant;
 
-public static class AutoStatLockAgentTabContent
+internal static class AutoStatLockOptions
 {
-    public static Widget Build()
+    internal static string Title => TazLang.Get("autostatlock_title", "Stat Lock");
+
+    internal static Widget Build()
     {
         if (World.Instance?.Player == null)
             return new MyraLabel(TazLang.Get("autostatlock_profilenotloaded"), MyraLabel.TextStyle.P);

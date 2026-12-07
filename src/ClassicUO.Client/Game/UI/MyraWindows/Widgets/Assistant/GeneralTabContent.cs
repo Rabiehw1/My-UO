@@ -108,6 +108,7 @@ public static class GeneralTabContent
                 DesktopAssistantForm.Fields(new(healLabel, quickHeal), new(cureLabel, quickCure)),
                 setLastTarget, unequipForSpells, unequipForPotions);
             desktop.Widgets.Add(new DesktopAssistantForm.SectionPair(display, combat));
+            desktop.Widgets.Add(DesktopAssistantTheme.Group(AutoStatLockOptions.Title, AutoStatLockOptions.Build()));
 
             var highlighting = DesktopAssistantTheme.Group(TazLang.Get("assistant_desktop_highlighting"), highlight);
             var timing = DesktopAssistantTheme.Group(TazLang.Get("assistant_desktop_object_timing"),
@@ -141,10 +142,13 @@ public static class GeneralTabContent
         right.Widgets.Add(new MyraLabel(cureLabel, MyraLabel.TextStyle.P).PlaceBefore(quickCure));
         right.Widgets.Add(setLastTarget);
         right.Widgets.Add(new MyraSpacer(20, 15));
+        right.Widgets.Add(new MyraLabel(AutoStatLockOptions.Title, MyraLabel.TextStyle.H2));
+        right.Widgets.Add(AutoStatLockOptions.Build());
+        right.Widgets.Add(new MyraSpacer(20, 15));
         right.Widgets.Add(new MyraLabel(TazLang.Get("assistant_loginstartup"), MyraLabel.TextStyle.H2));
         foreach (Widget row in BuildReconnectRows())
             right.Widgets.Add(row);
-        return game;
+        return new ScrollViewer { Content = game, MaxHeight = Math.Max(180, ScaleHelper.LogicalWindowHeight - 140) };
 
         void ApplyScale()
         {
