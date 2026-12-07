@@ -15,7 +15,6 @@ internal static class PracticeTrainer
 {
     private enum Phase { Idle, MiningWalk, Target, Menu, Taming }
     private sealed record Recipe(string Name, int Skill, int Amount, string Category);
-    private sealed record Potion(string Family, ushort Graphic, int Skill, int Amount);
     private static readonly Recipe BlackStaff = new("Black Staff", 94, 10, "Weapons");
     // Measured Black Staff minimums from the shard crafting menu, keyed by log hue.
     private static readonly Dictionary<ushort, int> BlackStaffMinimums = new()
@@ -61,18 +60,6 @@ internal static class PracticeTrainer
         new("Kindling", 5, 1, "Miscellaneous"), new("Shafts", 10, 1, "Ammunition"),
         new("Bow", 20, 7, "Bows"), new("Crossbow", 50, 7, "Bows"), new("Heavy Crossbow", 80, 10, "Bows")
     ];
-    private static readonly Potion[] Potions =
-    [
-        new("heal", 0x0F85, 14, 1), new("heal", 0x0F85, 60, 4), new("heal", 0x0F85, 85, 9),
-        new("cure", 0x0F84, 15, 1), new("cure", 0x0F84, 50, 4), new("cure", 0x0F84, 90, 9),
-        new("refresh", 0x0F7A, 10, 1), new("refresh", 0x0F7A, 50, 9),
-        new("agility", 0x0F7B, 10, 1), new("agility", 0x0F7B, 30, 3), new("agility", 0x0F7B, 70, 9),
-        new("strength", 0x0F86, 10, 1), new("strength", 0x0F86, 30, 3), new("strength", 0x0F86, 70, 7),
-        new("night_sight", 0x0F8D, 10, 3), new("poison", 0x0F88, 15, 1), new("poison", 0x0F88, 50, 4),
-        new("poison", 0x0F88, 90, 12), new("poison", 0x0F88, 100, 15),
-        new("explosion", 0x0F8C, 25, 3), new("explosion", 0x0F8C, 70, 6), new("explosion", 0x0F8C, 90, 20)
-    ];
-    internal static IEnumerable<string> PotionFamilies => Potions.Select(p => p.Family).Distinct();
     private static readonly Dictionary<string, int> Animals = new(StringComparer.OrdinalIgnoreCase)
     {
         ["dog"] = 3,
@@ -354,53 +341,37 @@ internal static class PracticeTrainer
                 break;
             case TrainerUse.Craft:
                 var supplies = world.Items.Values.Where(i => Carried(world, i)).ToArray();
-                if (skill.Id == "alchemy")
+                bool bows = skill.Id == "bowcraft";
+                int skillFixed = SkillValue(world, bows ? 8 : 11);
+                int reserve = bows ? settings.FletchingLogReserve : 0;
+                var wood = supplies.Where(i => i.Graphic is >= 0x1BDD and <= 0x1BE2).ToArray();
+                if (!bows)
                 {
-                    if (!supplies.Any(i => i.Graphic == 0x0F0E)) return Warn(skill);
-                    int alchemy = SkillValue(world, 0);
-                    foreach (var potion in Potions.OrderByDescending(p => p.Skill))
+                    int highest = -1;
+                    foreach (var stack in wood)
                     {
-                        if (potion.Skill * 10 > alchemy || !settings.AlchemyFamilies.Contains(potion.Family))
+                        int rank = BlackStaffRank(skillFixed, stack.Hue, stack.Amount);
+                        if (rank <= highest)
                             continue;
-                        var reagent = supplies.FirstOrDefault(i => i.Graphic == potion.Graphic && i.Amount >= potion.Amount);
-                        if (reagent == null) continue;
-                        target = reagent.Serial;
-                        break;
-                    }
-                }
-                else
-                {
-                    bool bows = skill.Id == "bowcraft";
-                    int skillFixed = SkillValue(world, bows ? 8 : 11);
-                    int reserve = bows ? settings.FletchingLogReserve : 0;
-                    var wood = supplies.Where(i => i.Graphic is >= 0x1BDD and <= 0x1BE2).ToArray();
-                    if (!bows)
-                    {
-                        int highest = -1;
-                        foreach (var stack in wood)
-                        {
-                            int rank = BlackStaffRank(skillFixed, stack.Hue, stack.Amount);
-                            if (rank <= highest)
-                                continue;
 
-                            highest = rank;
-                            target = stack.Serial;
-                            _recipe = BlackStaff;
-                        }
-                        if (target != 0)
-                            break;
-                    }
-                    var logs = wood.Where(i => i.Hue == 0).ToArray();
-                    int expendable = logs.Sum(i => i.Amount) - reserve;
-                    foreach (var recipe in (bows ? Bows : Carpentry).Reverse())
-                    {
-                        if (recipe.Skill * 10 > skillFixed || recipe.Amount > expendable) continue;
-                        var stack = logs.FirstOrDefault(i => i.Amount >= recipe.Amount);
-                        if (stack == null) continue;
+                        highest = rank;
                         target = stack.Serial;
-                        _recipe = recipe;
-                        break;
+                        _recipe = BlackStaff;
                     }
+                    if (target != 0)
+                        break;
+                }
+
+                var logs = wood.Where(i => i.Hue == 0).ToArray();
+                int expendable = logs.Sum(i => i.Amount) - reserve;
+                foreach (var recipe in (bows ? Bows : Carpentry).Reverse())
+                {
+                    if (recipe.Skill * 10 > skillFixed || recipe.Amount > expendable) continue;
+                    var stack = logs.FirstOrDefault(i => i.Amount >= recipe.Amount);
+                    if (stack == null) continue;
+                    target = stack.Serial;
+                    _recipe = recipe;
+                    break;
                 }
                 if (target == 0) return Warn(skill);
                 break;

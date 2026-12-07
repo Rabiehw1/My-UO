@@ -27,7 +27,8 @@ public sealed class TrainerSettings
     public List<TrainerTarget> BeggingVendors { get; set; } = [];
     public uint HerdingTool { get; set; }
     public uint Lockpicks { get; set; }
-    public List<string> AlchemyFamilies { get; set; } = ["heal", "cure", "refresh", "agility", "strength", "night_sight", "poison", "explosion"];
+    public List<string> AlchemyFamilies { get; set; } = [.. MageCraftRecipes.PotionFamilies];
+    public bool AlchemyPaganPotions { get; set; } = true;
     public int FletchingLogReserve { get; set; }
     public uint Forge { get; set; }
 

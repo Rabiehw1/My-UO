@@ -2,10 +2,11 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ClassicUO.Game.Managers.Trainer;
 
-/// <summary>Zulu Hotel class a trainable skill belongs to, used to group the Trainer page.</summary>
+/// <summary>Class groups on the Trainer page.</summary>
 public enum TrainerClass
 {
     Warrior,
@@ -14,6 +15,9 @@ public enum TrainerClass
     Ranger,
     Thief,
     Crafter,
+    Bladesinger,
+    MysticArcher,
+    Paladin,
     Other
 }
 
@@ -56,7 +60,8 @@ public enum TrainerUse
     Begging,
     Entice,
     Provoke,
-    Tailor
+    Tailor,
+    Alchemy
 }
 
 /// <summary>What a skill needs picked.</summary>
@@ -83,7 +88,7 @@ public sealed record TrainerBusyRule(string Start, IReadOnlyList<string> Ends);
 /// <summary>One skill the Trainer page can train.</summary>
 /// <param name="Id">Stable key used in saved settings.</param>
 /// <param name="Name">Skill name as shown and as the client's skill list names it.</param>
-/// <param name="Class">Class group it is listed under.</param>
+/// <param name="Class">Primary class group it is listed under.</param>
 /// <param name="Use">How it is used each turn.</param>
 /// <param name="Target">What needs picked (only with <see cref="TrainerUse.Picked"/>).</param>
 /// <param name="Busy">Running-state rule, or null when every use ends straight away.</param>
@@ -107,7 +112,7 @@ internal static class TrainerCatalog
         new("healing", "Healing", TrainerClass.Warrior, TrainerUse.Bandage, TrainerTargetKind.Mobile),
         new("anatomy", "Anatomy", TrainerClass.Warrior, TrainerUse.Self),
         new("item_identification", "Item Identification", TrainerClass.Mage, TrainerUse.Appraise, TrainerTargetKind.Item),
-        new("alchemy", "Alchemy", TrainerClass.Mage, TrainerUse.Craft, TrainerTargetKind.Item),
+        new("alchemy", "Alchemy", TrainerClass.Mage, TrainerUse.Alchemy, TrainerTargetKind.Item),
         new("evaluating_intelligence", "Evaluating Intelligence", TrainerClass.Mage, TrainerUse.Self),
         new("inscription", "Inscription", TrainerClass.Mage, TrainerUse.Inscription, TrainerTargetKind.Item),
         new("meditation", "Meditation", TrainerClass.Mage, TrainerUse.Meditation, Busy: new TrainerBusyRule(
@@ -141,6 +146,16 @@ internal static class TrainerCatalog
     #endregion
 
     #region Public methods
+
+    /// <summary>Lists the existing training skills for a class, including the shared skills of hybrid classes.</summary>
+    public static IEnumerable<TrainerSkill> SkillsForClass(TrainerClass group) => group switch
+    {
+        // Specialized skills from the Zuluhotel Omega Info Vault class guides.
+        TrainerClass.Bladesinger => Skills.Where(skill => skill.Id is "anatomy" or "enticement" or "musicianship" or "peacemaking" or "provocation"),
+        TrainerClass.MysticArcher => Skills.Where(skill => skill.Id is "evaluating_intelligence" or "fishing" or "meditation" or "tracking"),
+        TrainerClass.Paladin => Skills.Where(skill => skill.Id is "evaluating_intelligence" or "meditation"),
+        _ => Skills.Where(skill => skill.Class == group)
+    };
 
     /// <summary>Looks up a skill by its <see cref="TrainerSkill.Id"/>.</summary>
     /// <param name="id">Saved key.</param>

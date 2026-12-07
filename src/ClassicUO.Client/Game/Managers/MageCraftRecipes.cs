@@ -15,6 +15,9 @@ internal sealed record MageCraftRecipe(string Name, MageCraftTool Tool, int Skil
 {
     private readonly string[] _names = new[] { Name }.Concat(AlternateNames).Select(Normalize).ToArray();
 
+    internal string? PotionFamily { get; init; }
+    internal int StarterAmount { get; init; }
+
     internal bool Matches(string? text) => _names.Contains(Normalize(text), StringComparer.Ordinal);
 
     internal static string Normalize(string? text)
@@ -36,33 +39,50 @@ internal static class MageCraftRecipes
 {
     internal const string GrandMageRefreshElixir = "Grand Mage Refresh Elixir";
 
+    private sealed record MortarReagent(string Family, ushort Graphic, string Name);
+
+    private static readonly MortarReagent Ginseng = new("heal", 0x0F85, "Ginseng");
+    private static readonly MortarReagent Garlic = new("cure", 0x0F84, "Garlic");
+    private static readonly MortarReagent BlackPearl = new("refresh", 0x0F7A, "Black Pearl");
+    private static readonly MortarReagent BloodMoss = new("agility", 0x0F7B, "Blood Moss");
+    private static readonly MortarReagent MandrakeRoot = new("strength", 0x0F86, "Mandrake Root");
+    private static readonly MortarReagent SpiderSilk = new("night_sight", 0x0F8D, "Spider Silk");
+    private static readonly MortarReagent Nightshade = new("poison", 0x0F88, "Nightshade");
+    private static readonly MortarReagent SulphurousAsh = new("explosion", 0x0F8C, "Sulphurous Ash");
+
+    internal static IReadOnlyList<string> PotionFamilies { get; } =
+    [
+        Ginseng.Family, Garlic.Family, BlackPearl.Family, BloodMoss.Family,
+        MandrakeRoot.Family, SpiderSilk.Family, Nightshade.Family, SulphurousAsh.Family
+    ];
+
     // Zuluhotel Omega Info Vault: skills/alchemy and skills/inscription.
     // The listed material amounts are before the shard's mage specialization discounts.
     internal static readonly MageCraftRecipe[] All =
     [
         new("Recall scroll", MageCraftTool.Spellbook, 60, "1 blank scroll; Recall in a Magery spellbook", 0x0E34, "Blank scroll", "Recall"),
-        Mortar("Lesser Heal", 14, 0x0F85, "1 Ginseng"),
-        Mortar("Heal", 60, 0x0F85, "4 Ginseng"),
-        Mortar("Greater Heal", 85, 0x0F85, "9 Ginseng"),
-        Mortar("Lesser Poison", 15, 0x0F88, "1 Nightshade"),
-        Mortar("Poison", 50, 0x0F88, "4 Nightshade"),
-        Mortar("Greater Poison", 90, 0x0F88, "12 Nightshade"),
-        Mortar("Deadly Poison", 100, 0x0F88, "15 Nightshade"),
-        Mortar("Lesser Explosion", 25, 0x0F8C, "3 Sulphurous Ash"),
-        Mortar("Explosion", 70, 0x0F8C, "6 Sulphurous Ash"),
-        Mortar("Greater Explosion", 90, 0x0F8C, "20 Sulphurous Ash"),
-        Mortar("Lesser Agility", 10, 0x0F7B, "1 Blood Moss"),
-        Mortar("Agility", 30, 0x0F7B, "3 Blood Moss"),
-        Mortar("Greater Agility", 70, 0x0F7B, "9 Blood Moss"),
-        Mortar("Refresh", 10, 0x0F7A, "1 Black Pearl"),
-        Mortar("Full Refresh", 50, 0x0F7A, "9 Black Pearl", "Total Refresh"),
-        Mortar("Lesser Strength", 10, 0x0F86, "1 Mandrake Root"),
-        Mortar("Strength", 30, 0x0F86, "3 Mandrake Root"),
-        Mortar("Greater Strength", 70, 0x0F86, "7 Mandrake Root"),
-        Mortar("Night Sight", 10, 0x0F8D, "3 Spider Silk"),
-        Mortar("Lesser Cure", 15, 0x0F84, "1 Garlic"),
-        Mortar("Cure", 50, 0x0F84, "4 Garlic"),
-        Mortar("Greater Cure", 90, 0x0F84, "9 Garlic"),
+        Mortar("Lesser Heal", 14, Ginseng, 1),
+        Mortar("Heal", 60, Ginseng, 4),
+        Mortar("Greater Heal", 85, Ginseng, 9),
+        Mortar("Lesser Poison", 15, Nightshade, 1),
+        Mortar("Poison", 50, Nightshade, 4),
+        Mortar("Greater Poison", 90, Nightshade, 12),
+        Mortar("Deadly Poison", 100, Nightshade, 15),
+        Mortar("Lesser Explosion", 25, SulphurousAsh, 3),
+        Mortar("Explosion", 70, SulphurousAsh, 6),
+        Mortar("Greater Explosion", 90, SulphurousAsh, 20),
+        Mortar("Lesser Agility", 10, BloodMoss, 1),
+        Mortar("Agility", 30, BloodMoss, 3),
+        Mortar("Greater Agility", 70, BloodMoss, 9),
+        Mortar("Refresh", 10, BlackPearl, 1),
+        Mortar("Full Refresh", 50, BlackPearl, 9, "Total Refresh"),
+        Mortar("Lesser Strength", 10, MandrakeRoot, 1),
+        Mortar("Strength", 30, MandrakeRoot, 3),
+        Mortar("Greater Strength", 70, MandrakeRoot, 7),
+        Mortar("Night Sight", 10, SpiderSilk, 3),
+        Mortar("Lesser Cure", 15, Garlic, 1),
+        Mortar("Cure", 50, Garlic, 4),
+        Mortar("Greater Cure", 90, Garlic, 9),
         Pagan("Invisibility", 90, "Executioner's Cap", "1 Night Sight potion, 3 Executioner's Cap"),
         Pagan("Phandel's Fine Intellect", 30, "Fertile Dirt", "1 Fertile Dirt, 1 Volcanic Ash"),
         Pagan("Phandel's Fabulous Intellect", 60, "Fertile Dirt", "2 Fertile Dirt, 3 Volcanic Ash"),
@@ -118,8 +138,12 @@ internal static class MageCraftRecipes
         _ => recipe.Starter
     } : recipe.Starter;
 
-    private static MageCraftRecipe Mortar(string name, int skill, ushort reagent, string materials, params string[] aliases) =>
-        new(name, MageCraftTool.Mortar, skill, materials, reagent, materials[(materials.IndexOf(' ') + 1)..], aliases);
+    private static MageCraftRecipe Mortar(string name, int skill, MortarReagent reagent, int amount, params string[] aliases) =>
+        new(name, MageCraftTool.Mortar, skill, $"{amount} {reagent.Name}", reagent.Graphic, reagent.Name, aliases)
+        {
+            PotionFamily = reagent.Family,
+            StarterAmount = amount
+        };
 
     private static MageCraftRecipe Pagan(string name, int skill, string starter, string materials) =>
         new(name, MageCraftTool.HeatingStand, skill, materials, 0, starter);

@@ -59,7 +59,7 @@ internal static class TrainerTabContent
             row.AddWidget(new MyraArtTexture(ClassGraphic(group), maxSize: 20)
                 { VerticalAlignment = VerticalAlignment.Center }, 0, 0);
             row.AddWidget(MyraGrid.TableText(ClassName(group)), 0, 1);
-            row.AddWidget(MyraGrid.TableText(TrainerCatalog.Skills.Count(s => s.Class == group).ToString()), 0, 2);
+            row.AddWidget(MyraGrid.TableText(TrainerCatalog.SkillsForClass(group).Count().ToString()), 0, 2);
             picker.Widgets.Add(row);
         }
 
@@ -76,11 +76,11 @@ internal static class TrainerTabContent
                 return;
             _selectedClass = classes[index];
             details.Widgets.Clear();
-            var table = new MyraGrid();
+            var table = new MyraGrid { DefaultRowProportion = Proportion.Auto };
             table.SetupWithHeaders(GridColumnInfo.Auto(TazLang.Get("trainer_column_skill")),
                 GridColumnInfo.Fill(TazLang.Get("trainer_column_use")), GridColumnInfo.Pixels(TazLang.Get("trainer_column_setup"), 172));
             int row = 1;
-            foreach (TrainerSkill skill in TrainerCatalog.Skills.Where(s => s.Class == _selectedClass))
+            foreach (TrainerSkill skill in TrainerCatalog.SkillsForClass(_selectedClass))
                 AddSkillRow(table, row++, profile, skill, interaction, () => { RefreshOrder(); RefreshControls(); }, ShowClass);
             details.Widgets.Add(DesktopAssistantTheme.Group(TazLang.Get("trainer_class_skills", [ClassName(_selectedClass)]), table));
             order = Text("trainer_order_empty");
@@ -107,7 +107,7 @@ internal static class TrainerTabContent
     private static TrainerClass _selectedClass;
     private static string ClassName(TrainerClass group) => TazLang.Get("trainer_class_" + group.ToString().ToLowerInvariant());
 
-    // Native item art: sword, wand, lute, bow, key, hammer and sextant.
+    // Native item art for the class picker.
     private static uint ClassGraphic(TrainerClass group) => group switch
     {
         TrainerClass.Warrior => 0xF61,
@@ -116,6 +116,9 @@ internal static class TrainerTabContent
         TrainerClass.Ranger => 0x13B2,
         TrainerClass.Thief => 0x100E,
         TrainerClass.Crafter => 0x13E3,
+        TrainerClass.Bladesinger => 0x13B5,
+        TrainerClass.MysticArcher => 0x13FD,
+        TrainerClass.Paladin => 0x1B76,
         _ => 0x1057
     };
 
@@ -254,16 +257,11 @@ internal static class TrainerTabContent
             case TrainerUse.Unlock:
                 Equipment("trainer_pick_lockpicks", settings.Lockpicks, value => settings.Lockpicks = value);
                 break;
-            case TrainerUse.Craft when skill.Id == "alchemy":
-                foreach (string family in PracticeTrainer.PotionFamilies)
-                    setup.Widgets.Add(MyraCheckButton.CreateWithCallback(
-                        settings.AlchemyFamilies.Contains(family), enabled =>
-                        {
-                            if (enabled) settings.AlchemyFamilies.Add(family);
-                            else settings.AlchemyFamilies.Remove(family);
-                            profile.Save();
-                            refresh();
-                        }, TazLang.Get("trainer_potion_" + family)));
+            case TrainerUse.Alchemy:
+                var families = DesktopAssistantForm.Button(TazLang.Get("trainer_potion_families"));
+                families.HorizontalAlignment = HorizontalAlignment.Stretch;
+                families.OnClick = () => EditPotionFamilies(families, profile, interaction);
+                setup.Widgets.Add(families);
                 break;
             case TrainerUse.Craft when skill.Id == "bowcraft":
                 setup.Widgets.Add(Text("trainer_fletching_reserve"));
@@ -313,6 +311,33 @@ internal static class TrainerTabContent
             table.AddWidget(setup, row, 2);
     }
 
+    private static void EditPotionFamilies(Widget anchor, Profile profile, AgentPageInteraction interaction)
+    {
+        var choices = new MyraGrid { ColumnSpacing = 12, RowSpacing = 4, DefaultRowProportion = Proportion.Auto };
+        choices.AddColumn(new Proportion(ProportionType.Fill), count: 2);
+
+        var families = MageCraftRecipes.PotionFamilies;
+        var checks = new MyraCheckButton[families.Count];
+        for (int i = 0; i < families.Count; i++)
+        {
+            string family = families[i];
+            checks[i] = new MyraCheckButton(TazLang.Get("trainer_potion_" + family), profile.Trainer.AlchemyFamilies.Contains(family));
+            choices.AddWidget(checks[i], i / 2, i % 2);
+        }
+        var pagan = new MyraCheckButton(TazLang.Get("trainer_potion_pagan"), profile.Trainer.AlchemyPaganPotions);
+        choices.AddWidget(pagan, (families.Count + 1) / 2, 0, colspan: 2);
+
+        interaction.ShowDialog(anchor, TazLang.Get("trainer_potion_families"), choices, confirmed =>
+        {
+            if (!confirmed)
+                return;
+
+            profile.Trainer.AlchemyFamilies = families.Where((_, index) => checks[index].IsChecked).ToList();
+            profile.Trainer.AlchemyPaganPotions = pagan.IsChecked;
+            profile.Save();
+        }, preferredWidth: 340);
+    }
+
     private static bool IsValidTarget(TrainerSkill skill, object? picked, out Entity? entity)
     {
         entity = skill.Target switch
@@ -337,9 +362,10 @@ internal static class TrainerTabContent
         if (skill.Target == TrainerTargetKind.None)
             return help;
 
-        return settings.Targets.TryGetValue(skill.Id, out TrainerTarget? target) && target.Serial != 0
-            ? TazLang.Get("trainer_target_picked", [help, target.Name.Length > 0 ? target.Name : $"0x{target.Serial:X8}"])
-            : TazLang.Get("trainer_target_none", [help]);
+        if (settings.Targets.TryGetValue(skill.Id, out TrainerTarget? target) && target.Serial != 0)
+            return TazLang.Get("trainer_target_picked", [help, target.Name.Length > 0 ? target.Name : $"0x{target.Serial:X8}"]);
+
+        return skill.Use == TrainerUse.Alchemy ? help : TazLang.Get("trainer_target_none", [help]);
     }
 
     /// <summary>Ticks or unticks a skill, keeping the list in page order so the training turn order matches.</summary>

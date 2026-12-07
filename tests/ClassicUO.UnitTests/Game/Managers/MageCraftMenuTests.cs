@@ -1,11 +1,28 @@
 using System.Linq;
 using ClassicUO.Game.Managers;
+using ClassicUO.Game.Managers.Trainer;
 using Xunit;
 
 namespace ClassicUO.UnitTests.Game.Managers;
 
 public sealed class MageCraftMenuTests
 {
+    [Fact]
+    public void EveryMortarRecipeHasAnAlchemyTrainingFamilyAndReagentAmount()
+    {
+        var families = new TrainerSettings().AlchemyFamilies;
+        var recipes = MageCraftRecipes.All.Where(recipe => recipe.Tool == MageCraftTool.Mortar).ToArray();
+
+        Assert.Equal("heal,cure,refresh,agility,strength,night_sight,poison,explosion", string.Join(",", families));
+        Assert.All(families, family => Assert.Contains(recipes, recipe => recipe.PotionFamily == family));
+        Assert.All(recipes, recipe =>
+        {
+            Assert.Contains(recipe.PotionFamily, families);
+            Assert.True(recipe.StarterAmount > 0);
+            Assert.Equal($"{recipe.StarterAmount} {recipe.Starter}", recipe.Materials);
+        });
+    }
+
     [Theory]
     [InlineData("Recall scroll", true, "Blank scroll")]
     [InlineData("Greater Strength", true, "Mandrake Root")]

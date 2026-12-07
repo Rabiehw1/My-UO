@@ -26,6 +26,8 @@ internal sealed class MageCraft(World world)
     private uint _openingContainer;
     private bool _hideSupplyBagWindow;
     private bool _closeToOmegaCrate;
+    private bool _training, _trainingToolUsed;
+    private uint _trainingMortar, _nextTrainingUse;
     private long _openDeadline;
     private Gump? _pendingMenu;
     private int _pendingButton;
@@ -51,6 +53,7 @@ internal sealed class MageCraft(World world)
         Settings.GlobalSettings.LastServerName, Settings.GlobalSettings.IP);
 
     internal bool Running => _step != Step.Idle;
+    internal bool RunningForTraining => Running && _training;
     internal string Status { get; private set; } = "Enter the quantities to craft.";
 
     private bool ToolInReach(Item item, MageCraftTool tool) => !item.IsDestroyed &&
@@ -58,16 +61,22 @@ internal sealed class MageCraft(World world)
          ((tool == MageCraftTool.HeatingStand || (_liveOmega && tool == MageCraftTool.Mortar)) &&
           item.OnGround && item.Distance <= 2));
 
-    internal bool Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders, bool closeToOmegaCrate)
+    internal bool Start(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders, bool closeToOmegaCrate) =>
+        StartQueue(orders, closeToOmegaCrate, training: false, mortar: 0);
+
+    internal bool StartTraining(IEnumerable<MageCraftRecipe> recipes, uint mortar) =>
+        StartQueue(recipes.Select(recipe => (recipe, 1)), closeToOmegaCrate: false, training: true, mortar);
+
+    private bool StartQueue(IEnumerable<(MageCraftRecipe Recipe, int Quantity)> orders, bool closeToOmegaCrate, bool training, uint mortar)
     {
-        if (Running)
+        if (Running || (training && !TrainerManager.Instance.IsTrainingAlchemy))
             return false;
         if (!world.InGame || world.Player is not { IsDead: false } player)
         {
             Status = "You need a living character in game.";
             return false;
         }
-        if (TrainerManager.Instance.IsRunning)
+        if (!training && TrainerManager.Instance.IsRunning)
         {
             Status = "Stop skill training before starting Mage Craft.";
             return false;
@@ -82,10 +91,14 @@ internal sealed class MageCraft(World world)
         }
 
         _player = player.Serial;
+        _training = training;
+        _trainingToolUsed = false;
+        _trainingMortar = mortar;
+        _nextTrainingUse = 0;
         _closeToOmegaCrate = closeToOmegaCrate;
         _liveOmega = IsLiveShard;
         _made = _remaining = 0;
-        _requested = _orders.Sum(order => order.Quantity);
+        _requested = training ? 1 : _orders.Sum(order => order.Quantity);
         _lastIssue = null;
         _scannedContainers.Clear();
         _openingContainer = 0;
@@ -101,12 +114,23 @@ internal sealed class MageCraft(World world)
 
     internal void Cancel() => Finish(Running ? $"Stopped after crafting {_made} of {_requested}." : Status);
 
+    internal void CancelTraining()
+    {
+        if (RunningForTraining)
+            Finish("Alchemy training stopped.", cancelled: true);
+    }
+
     internal void Update()
     {
         if (!Running)
             return;
+        if (_training && !TrainerManager.Instance.IsTrainingAlchemy)
+        {
+            CancelTraining();
+            return;
+        }
         if (!world.InGame || world.Player is not { IsDead: false } player || player.Serial != _player ||
-            TrainerManager.Instance.IsRunning)
+            (!_training && TrainerManager.Instance.IsRunning))
         {
             Cancel();
             return;
@@ -146,6 +170,7 @@ internal sealed class MageCraft(World world)
                 _confirmedMenu = _repliedToMenu;
                 _repliedToMenu = true;
                 AwaitResult();
+                RecordTrainingUse();
                 gump.OnButtonClick(_pendingButton);
                 return;
             }
@@ -165,7 +190,11 @@ internal sealed class MageCraft(World world)
                 int credited = Math.Min(produced, _remaining);
                 _remaining -= credited;
                 if (_suspendedOrders.Count == 0)
+                {
                     _made += credited;
+                    if (_training)
+                        _orders.Clear();
+                }
                 _failures = 0;
                 NextAttempt();
                 return;
@@ -217,14 +246,7 @@ internal sealed class MageCraft(World world)
         }
 
         var supplies = world.Items.Values.Where(InPack).ToArray();
-        var tool = scroll ? world.Items.Get(bookSerial) :
-            world.Items.Values.FirstOrDefault(item => ToolInReach(item, recipe.Tool) && (recipe.Tool switch
-            {
-                MageCraftTool.Mortar => _liveOmega
-                    ? MatchesItemType(item, 0x0E9B, 0)
-                    : item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
-                _ => HasName(item, "Heating Stand")
-            }));
+        var tool = scroll ? world.Items.Get(bookSerial) : FindPotionTool(recipe.Tool);
         string starterName = MageCraftRecipes.StarterFor(recipe, _liveOmega);
         var dependencies = MageCraftRecipes.PotionIngredients(recipe);
         var starterRecipe = dependencies.FirstOrDefault(ingredient => ingredient.Recipe.Matches(starterName)).Recipe;
@@ -233,6 +255,7 @@ internal sealed class MageCraft(World world)
                     ? MatchesItemType(item, recipe.StarterGraphic, 0)
                     : item.OriginalGraphic == recipe.StarterGraphic
                 : starterRecipe != null ? HasPotionIngredient(item, starterRecipe) : HasName(item, starterName))
+            .Where(item => !_training || item.Amount >= recipe.StarterAmount)
             .OrderByDescending(item => item.Amount).FirstOrDefault();
         if (scroll && (tool == null || !ShardSpellCaster.Instance.IsMageryBook(tool) || !ToolInReach(tool, recipe.Tool)))
         {
@@ -242,7 +265,7 @@ internal sealed class MageCraft(World world)
         bool skipIngredientChecks = _closeToOmegaCrate && !scroll;
         bool hasBottle = skipIngredientChecks || recipe.Tool != MageCraftTool.Mortar || supplies.Any(item => _liveOmega
             ? MatchesItemType(item, 0x0F0E, 0) : item.OriginalGraphic == 0x0F0E);
-        string? missingIngredient = !skipIngredientChecks && _liveOmega && recipe.Tool == MageCraftTool.HeatingStand
+        string? missingIngredient = !skipIngredientChecks && (_liveOmega || _training) && recipe.Tool == MageCraftTool.HeatingStand
             ? MissingLiveIngredient(recipe, supplies, dependencies) : null;
         foreach (var ingredient in dependencies)
         {
@@ -260,6 +283,11 @@ internal sealed class MageCraft(World world)
                 return;
             if (tool == null || missingIngredient != null || (starter == null && starterRecipe == null))
                 break;
+            if (_training && !AlchemyTrainer.CanAttempt(ingredient.Recipe, AlchemyTrainer.GetSkill(world)?.ValueFixed ?? 0))
+            {
+                Skip($"Keep {ingredient.Recipe.Name} in your backpack to use for this recipe.");
+                return;
+            }
             if (_suspendedOrders.Any(order => order.Recipe == ingredient.Recipe) || ingredient.Recipe == recipe)
             {
                 Skip($"Circular potion recipe involving {ingredient.Recipe.Name}.");
@@ -289,6 +317,12 @@ internal sealed class MageCraft(World world)
         if (scroll && RecoverScrollMana())
             return;
 
+        if (_training && Time.Ticks < _nextTrainingUse)
+        {
+            _nextAttempt = _nextTrainingUse;
+            return;
+        }
+
         _openingContainer = 0;
         _tool = tool.Serial;
         _starter = starter.Serial;
@@ -307,10 +341,37 @@ internal sealed class MageCraft(World world)
         _step = Step.Starter;
         _deadline = Time.Ticks + 3500;
         Status = $"Crafting {recipe.Name} · {_remaining} remaining · {_made}/{_requested} total.";
+        if (_training && !_trainingToolUsed)
+        {
+            _trainingToolUsed = true;
+            _lastIssue = null;
+        }
         if (scroll)
             GameActions.UseSkill(23);
         else
             GameActions.DoubleClick(world, _tool, ignoreQueue: true);
+    }
+
+    private void RecordTrainingUse()
+    {
+        if (_training && TrainerManager.Instance.IsTrainingAlchemy)
+            _nextTrainingUse = TrainerManager.Instance.SkillSent();
+    }
+
+    private Item? FindPotionTool(MageCraftTool tool)
+    {
+        bool Matches(Item item) => ToolInReach(item, tool) && (tool switch
+        {
+            MageCraftTool.Mortar => _liveOmega
+                ? MatchesItemType(item, 0x0E9B, 0)
+                : item.OriginalGraphic == 0x0E9B || HasName(item, "Mortar and Pestle"),
+            _ => HasName(item, "Heating Stand")
+        });
+
+        if (_training && tool == MageCraftTool.Mortar && world.Items.Get(_trainingMortar) is { } picked && Matches(picked))
+            return picked;
+
+        return world.Items.Values.FirstOrDefault(Matches);
     }
 
     private bool RecoverScrollMana()
@@ -494,6 +555,7 @@ internal sealed class MageCraft(World world)
             if (_liveOmega && _starterRecipes.Length > 1)
                 _useStarterAt = Time.Ticks + 2500;
         }
+        RecordTrainingUse();
         world.TargetManager.Target(target);
         return true;
     }
@@ -582,6 +644,7 @@ internal sealed class MageCraft(World world)
             _repliedToMenu = true;
             AwaitResult();
         }
+        RecordTrainingUse();
         if (gray)
             AsyncNetClient.Socket.Send_GrayMenuResponse(serial, id, (ushort)selected);
         else
@@ -722,7 +785,7 @@ internal sealed class MageCraft(World world)
 
     private void FailAttempt(string reason)
     {
-        if (++_failures >= 3)
+        if (_training || ++_failures >= 3)
             Skip(reason);
         else
         {
@@ -733,10 +796,20 @@ internal sealed class MageCraft(World world)
 
     private void Skip(string reason)
     {
-        _lastIssue = _suspendedOrders.Count == 0 ? $"{_recipe!.Name}: {reason}"
+        string issue = _suspendedOrders.Count == 0 ? $"{_recipe!.Name}: {reason}"
             : $"{_suspendedOrders.Last().Recipe.Name}: Could not make {_recipe!.Name}. {reason}";
         _suspendedOrders.Clear();
-        GameActions.Print(world, _lastIssue, Constants.HUE_WARN);
+        if (_training)
+        {
+            _lastIssue ??= issue;
+            if (_trainingToolUsed)
+                _orders.Clear();
+        }
+        else
+        {
+            _lastIssue = issue;
+            GameActions.Print(world, issue, Constants.HUE_WARN);
+        }
         _remaining = 0;
         NextAttempt();
     }
@@ -748,11 +821,19 @@ internal sealed class MageCraft(World world)
         _nextAttempt = Time.Ticks + 1000;
     }
 
-    private void Finish(string status)
+    private void Finish(string status, bool cancelled = false)
     {
+        if (RunningForTraining && !cancelled && TrainerManager.Instance.IsTrainingAlchemy)
+        {
+            if (_lastIssue != null)
+                AlchemyTrainer.ReportIssue(world, _lastIssue);
+            else if (_made > 0)
+                AlchemyTrainer.Reset();
+        }
         world.ServerGumpReceived -= OnGump;
         EventSink.RawMessageReceived -= ObserveMeditation;
         _step = Step.Idle;
+        _training = false;
         _recipe = null;
         _orders.Clear();
         _suspendedOrders.Clear();

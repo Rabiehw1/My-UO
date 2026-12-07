@@ -27,6 +27,9 @@ internal sealed class TrainerManager
     /// <summary>Whether training is running.</summary>
     public bool IsRunning => _profile != null;
 
+    internal bool IsTrainingAlchemy => _profile != null && ReferenceEquals(_profile, ProfileManager.CurrentProfile) &&
+        _profile.Trainer.Selected.Contains("alchemy");
+
     #endregion
 
     #region Private members
@@ -94,6 +97,7 @@ internal sealed class TrainerManager
             return;
 
         LumberjackTrainer.Reset(clearCooldowns: true);
+        AlchemyTrainer.Reset();
         PracticeTrainer.Reset();
         InscriptionTrainer.Reset();
         FishingTrainer.Reset();
@@ -103,6 +107,7 @@ internal sealed class TrainerManager
         BlacksmithTrainer.Reset();
         BetaCraftTrainer.Reset();
         _profile = null;
+        World.Instance?.MageCraft.CancelTraining();
         EventSink.RawMessageReceived -= OnMessage;
         if (announce)
             GameActions.Print(TazLang.Get("trainer_stopped"), Constants.HUE_WARN);
@@ -127,7 +132,7 @@ internal sealed class TrainerManager
             Stop();
             return;
         }
-        if (BetaCraftTrainer.Waiting(world) || PracticeTrainer.Waiting(world) || InscriptionTrainer.Waiting(world) || FishingTrainer.Waiting(world) || BardTrainer.Waiting(world) || BeggingTrainer.Waiting(world) || TailoringTrainer.Waiting(world) || BlacksmithTrainer.Waiting(world) || LumberjackTrainer.Waiting(world))
+        if (world.MageCraft.RunningForTraining || BetaCraftTrainer.Waiting(world) || PracticeTrainer.Waiting(world) || InscriptionTrainer.Waiting(world) || FishingTrainer.Waiting(world) || BardTrainer.Waiting(world) || BeggingTrainer.Waiting(world) || TailoringTrainer.Waiting(world) || BlacksmithTrainer.Waiting(world) || LumberjackTrainer.Waiting(world))
             return;
 
         if (_closeListUntil != 0)
@@ -206,7 +211,7 @@ internal sealed class TrainerManager
             gump.Dispose();
     }
 
-    internal void SkillSent() => _nextUseAt = Time.Ticks + (uint)Math.Clamp(_profile!.Trainer.WaitSeconds, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS) * 1000;
+    internal uint SkillSent() => _nextUseAt = Time.Ticks + (uint)Math.Clamp(_profile!.Trainer.WaitSeconds, MIN_WAIT_SECONDS, MAX_WAIT_SECONDS) * 1000;
 
     internal bool MeditationActive => IsBusy(TrainerCatalog.Find("meditation")!);
 
@@ -221,6 +226,12 @@ internal sealed class TrainerManager
             return true;
 
         settings.Targets.TryGetValue(skill.Id, out TrainerTarget? picked);
+        if (skill.Use == TrainerUse.Alchemy)
+        {
+            serial = picked?.Serial ?? 0;
+            return true;
+        }
+
         bool found = picked != null && picked.Serial != 0 && (skill.Target == TrainerTargetKind.Item
             ? world.Items.Get(picked.Serial) is { IsDestroyed: false }
             : world.Mobiles.Get(picked.Serial) is { IsDestroyed: false });

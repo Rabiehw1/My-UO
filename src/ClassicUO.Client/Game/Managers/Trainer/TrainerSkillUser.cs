@@ -55,6 +55,9 @@ internal static class TrainerSkillUser
             case TrainerUse.Tailor:
                 return TailoringTrainer.Begin(world, target);
 
+            case TrainerUse.Alchemy:
+                return AlchemyTrainer.Begin(world, ProfileManager.CurrentProfile.Trainer, target);
+
             case TrainerUse.Gather:
             case TrainerUse.Craft:
             case TrainerUse.Unlock:

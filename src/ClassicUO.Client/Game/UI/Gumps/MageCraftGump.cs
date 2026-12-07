@@ -294,7 +294,7 @@ internal sealed class MageCraftGump : Gump
         base.Update();
         var craft = World.MageCraft;
         _start.IsEnabled = !craft.Running;
-        _stop.IsEnabled = craft.Running;
+        _stop.IsEnabled = craft.Running && !craft.RunningForTraining;
         if (_status.Text != craft.Status)
             _status.Text = craft.Status;
     }
