@@ -21,7 +21,8 @@ public static class InfoBarsTab
                 GetContentWidget,
                 new SearchMetadata(
                     TazLang.Get("mog_buttoninfobar"),
-                    Keywords: [TazLang.Get("mog_kw_infobarspaced"), TazLang.Get("mog_kw_infobar"), TazLang.Get("mog_kw_stat")]
+                    Keywords: [TazLang.Get("mog_kw_infobarspaced"), TazLang.Get("mog_kw_infobar"), TazLang.Get("mog_kw_stat"),
+                        TazLang.Get("mog_kw_counter"), TazLang.Get("mog_kw_reagent")]
                 )
             )
         ).WithSearch(
@@ -36,6 +37,9 @@ public static class InfoBarsTab
         Profile profile = ProfileManager.CurrentProfile;
 
         var root = new VerticalStackPanel { Spacing = 6 };
+        var classic = new VerticalStackPanel { Spacing = 6, Visible = !profile.InfoBarStackedLayout };
+        var stackedHelp = new MyraLabel(TazLang.Get("mog_infobars_stacked_help"), MyraLabel.TextStyle.P)
+            { Wrap = true, Visible = profile.InfoBarStackedLayout };
 
         // Show InfoBar checkbox
         root.Widgets.Add(MyraCheckButton.CreateWithCallback(
@@ -58,13 +62,36 @@ public static class InfoBarsTab
                 {
                     infoBarGump?.Dispose();
                 }
+
+                profile.Save();
             },
             TazLang.Get("mog_infobars_showinfobar")
         ));
 
-        root.Widgets.Add(new MyraSpacer(1, 2));
+        var layout = new ComboView { MinWidth = 205, VerticalAlignment = VerticalAlignment.Center };
+        layout.ListView.Widgets.Add(new Label { Text = TazLang.Get("mog_infobars_layout_classic") });
+        layout.ListView.Widgets.Add(new Label { Text = TazLang.Get("mog_infobars_layout_stacked") });
+        layout.ListView.SelectedIndex = profile.InfoBarStackedLayout ? 1 : 0;
+        layout.ListView.SelectedIndexChanged += (_, _) =>
+        {
+            if (layout.ListView.SelectedIndex is not int index)
+                return;
 
-        root.Widgets.Add(OptionTabCommons.StyledFontSelector(
+            profile.InfoBarStackedLayout = index == 1;
+            classic.Visible = !profile.InfoBarStackedLayout;
+            stackedHelp.Visible = profile.InfoBarStackedLayout;
+            if (UIManager.GetGump<InfoBarGump>() is { } infoBar)
+            {
+                infoBar.ResetItems();
+                infoBar.SetInScreen();
+            }
+            profile.Save();
+        };
+        root.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_layout"), MyraLabel.TextStyle.P).PlaceBefore(layout));
+        root.Widgets.Add(stackedHelp);
+        root.Widgets.Add(classic);
+
+        classic.Widgets.Add(OptionTabCommons.StyledFontSelector(
             TazLang.Get("mog_infobars_infobarfont"),
             new Accessor<string>(() => profile.InfoBarFont),
             _ => InfoBarGump.UpdateAllOptions()
@@ -80,22 +107,22 @@ public static class InfoBarsTab
             if (highlightCombo.ListView.SelectedIndex.HasValue)
                 profile.InfoBarHighlightType = highlightCombo.ListView.SelectedIndex.Value;
         };
-        root.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_highlighttype"), MyraLabel.TextStyle.P).PlaceBefore(highlightCombo));
+        classic.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_highlighttype"), MyraLabel.TextStyle.P).PlaceBefore(highlightCombo));
 
-        root.Widgets.Add(new MyraSpacer(1, 4));
+        classic.Widgets.Add(new MyraSpacer(1, 4));
 
         // Column headers
         var headers = new HorizontalStackPanel { Spacing = 4 };
         headers.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_label"), MyraLabel.TextStyle.TableHeader) { Width = 130, MinWidth = 130 });
         headers.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_color"), MyraLabel.TextStyle.TableHeader) { Width = 60, MinWidth = 60 });
         headers.Widgets.Add(new MyraLabel(TazLang.Get("mog_infobars_data"), MyraLabel.TextStyle.TableHeader) { Width = 170, MinWidth = 170 });
-        root.Widgets.Add(headers);
+        classic.Widgets.Add(headers);
 
         // Items list panel (rebuilt dynamically on add/remove)
         var itemsPanel = new VerticalStackPanel { Spacing = 3 };
 
         // Add item button
-        root.Widgets.Add(new MyraButton(TazLang.Get("mog_infobars_additem"), () =>
+        classic.Widgets.Add(new MyraButton(TazLang.Get("mog_infobars_additem"), () =>
         {
             var ibi = new InfoBarItem(TazLang.Get("mog_infobars_hp"), InfoBarVars.HP, 0x3B9);
             World.Instance.InfoBars?.AddItem(ibi);
@@ -108,7 +135,7 @@ public static class InfoBarsTab
         foreach (InfoBarItem item in existingItems)
             itemsPanel.Widgets.Add(BuildItemRow(item, itemsPanel));
 
-        root.Widgets.Add(itemsPanel.WrapInScroll(400));
+        classic.Widgets.Add(itemsPanel.WrapInScroll(400));
 
         return root;
     }

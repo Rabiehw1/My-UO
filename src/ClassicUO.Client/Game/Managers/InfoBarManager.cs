@@ -10,6 +10,8 @@ using ClassicUO.Utility.Logging;
 
 namespace ClassicUO.Game.Managers
 {
+    public sealed record InfoBarConsumable(ushort Graphic, ushort Hue, string Label);
+
     public sealed class InfoBarManager
     {
         private readonly World _world;

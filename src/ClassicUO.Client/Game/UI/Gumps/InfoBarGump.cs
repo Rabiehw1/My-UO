@@ -15,6 +15,7 @@ namespace ClassicUO.Game.UI.Gumps
     public class InfoBarGump : ResizableGump
     {
         private readonly AlphaBlendControl _background;
+        private StackedInfoBarPanel _stackedPanel;
 
         private readonly List<InfoBarControl> _infobarControls = new List<InfoBarControl>();
         private long _refreshTime;
@@ -36,6 +37,7 @@ namespace ClassicUO.Game.UI.Gumps
             Insert(0, _background = new AlphaBlendControl(0.7f) { Width = Width - 8, Height = Height - 8, X = 4, Y = 4, Parent = this });
 
             ResetItems();
+            SetLockStatus(ProfileManager.CurrentProfile.InfoBarLocked);
 
         }
 
@@ -43,12 +45,30 @@ namespace ClassicUO.Game.UI.Gumps
 
         public void ResetItems()
         {
+            _stackedPanel?.Dispose();
+            _stackedPanel = null;
             foreach (InfoBarControl c in _infobarControls)
             {
                 c.Dispose();
             }
 
             _infobarControls.Clear();
+
+            Profile profile = ProfileManager.CurrentProfile;
+            bool stacked = profile.InfoBarStackedLayout;
+            ShowBorder = !stacked && !IsLocked;
+            _background.IsVisible = !stacked;
+            Point size = ResizeWindow(stacked
+                ? new Point(StackedInfoBarPanel.PanelWidth, StackedInfoBarPanel.PanelHeight)
+                : profile.InfoBarSize);
+            (Width, Height) = (size.X, size.Y);
+            OnResize();
+
+            if (stacked)
+            {
+                _stackedPanel = Add(new StackedInfoBarPanel(this, profile));
+                return;
+            }
 
             List<InfoBarItem> infoBarItems = World.InfoBars.GetInfoBars();
 
@@ -72,7 +92,7 @@ namespace ClassicUO.Game.UI.Gumps
                 return;
             }
 
-            if (_refreshTime < Time.Ticks)
+            if (_stackedPanel == null && _refreshTime < Time.Ticks)
             {
                 _refreshTime = (long)Time.Ticks + 250;
 
@@ -91,7 +111,6 @@ namespace ClassicUO.Game.UI.Gumps
 
                     x += c.Width + 8;
                 }
-                ProfileManager.CurrentProfile.InfoBarLocked = IsLocked;
             }
 
             base.Update();
@@ -104,7 +123,19 @@ namespace ClassicUO.Game.UI.Gumps
         {
             base.OnResize();
 
-            ProfileManager.CurrentProfile.InfoBarSize = new Point(Width, Height);
+            if (!ProfileManager.CurrentProfile.InfoBarStackedLayout)
+                ProfileManager.CurrentProfile.InfoBarSize = new Point(Width, Height);
+        }
+
+        protected override void SetLockStatus(bool locked)
+        {
+            base.SetLockStatus(locked);
+            if (ProfileManager.CurrentProfile is { } profile)
+            {
+                profile.InfoBarLocked = locked;
+                if (profile.InfoBarStackedLayout)
+                    ShowBorder = false;
+            }
         }
 
         public override void Restore(XmlElement xml)

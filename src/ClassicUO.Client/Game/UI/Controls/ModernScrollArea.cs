@@ -125,6 +125,12 @@ namespace ClassicUO.Game.UI.Controls
 
         public void ResetScrollbarPosition() => _scrollBar?.ResetScrollPosition();
 
+        internal void ScrollToEnd()
+        {
+            CalculateScrollBarMaxValue();
+            _scrollBar.Value = _scrollBar.MaxValue;
+        }
+
         public int ScrollBarWidth()
         {
             if (_scrollBar == null)
