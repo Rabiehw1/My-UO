@@ -94,7 +94,7 @@ public static class GeneralTabContent
         {
             var desktop = new VerticalStackPanel { Spacing = 10, VerticalAlignment = VerticalAlignment.Top };
             var startup = DesktopAssistantTheme.Group(TazLang.Get("assistant_loginstartup"),
-                [DesktopAssistantForm.Fields(new DesktopAssistantForm.Field(TazLang.Get("assistant_autorunscript"),
+                [DesktopAssistantForm.Fields(new DesktopAssistantForm.Field(TazLang.Get("assistant_startup_action"),
                     ScriptExecutorTab.BuildAutorunPicker())), .. BuildReconnectRows()]);
             var map = DesktopAssistantTheme.Group(TazLang.Get("world_map"), DesktopAssistantForm.Actions(
                 DesktopAssistantTheme.ActionButton(TazLang.Get("assistant_open_detached_map"), DetachedWorldMapWindow.Show, primary: true)));

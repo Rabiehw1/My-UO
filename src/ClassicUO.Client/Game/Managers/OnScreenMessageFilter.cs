@@ -52,7 +52,7 @@ internal sealed class OnScreenMessageFilter
                     return true;
         }
 
-        if (profile.MuteSpellPowerWords && IsPowerWords(text, type))
+        if (AreSpellWordsMuted(profile, text, type))
             return true;
 
         if (!profile.ReduceSpellAbsorptionMessages)
@@ -71,6 +71,15 @@ internal sealed class OnScreenMessageFilter
 
         return profile.ReduceItemCooldownMessages && Contains(text, ItemCooldown)
             && SuppressRepeat(ref _lastCooldown, now);
+    }
+
+    internal static bool AreSpellWordsMuted(Profile profile, string text, MessageType type = MessageType.Regular)
+    {
+        if (profile.SpellPowerWordOverrides is { Count: > 0 } overrides &&
+            overrides.TryGetValue(text.Trim().ToUpperInvariant(), out bool muted))
+            return muted;
+
+        return profile.MuteSpellPowerWords && IsPowerWords(text, type);
     }
 
     /// <summary>

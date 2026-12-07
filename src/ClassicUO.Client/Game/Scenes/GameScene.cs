@@ -443,6 +443,7 @@ namespace ClassicUO.Game.Scenes
             OrganizerAgent.Unload();
 
             PersistentVars.Unload();
+            Managers.Trainer.TrainerManager.Instance.Stop(announce: false);
             LegionScripting.LegionScripting.Unload();
             BandageManager.Instance.Dispose();
             SupportAgentManager.Instance.Dispose();

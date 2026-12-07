@@ -19,6 +19,29 @@ public class OnScreenMessageFilterTests
         Assert.False(filter.IsMuted(profile, "I am frozen and cannot do that.", 3101));
     }
 
+    [Fact]
+    public void SpellWordSelectionMutesOnlyTheExactPickedWords()
+    {
+        var profile = new Profile();
+        var filter = new OnScreenMessageFilter();
+        profile.SpellPowerWordOverrides["IN MANI"] = true;
+
+        Assert.True(filter.IsMuted(profile, " in mani ", 0));
+        Assert.False(filter.IsMuted(profile, "I said In Mani", 1));
+        Assert.False(filter.IsMuted(profile, "In Vas Mani", 2, type: MessageType.Spell));
+    }
+
+    [Fact]
+    public void SpellWordSelectionCanShowAnExceptionToTheLegacyMuteAllSetting()
+    {
+        var profile = new Profile { MuteSpellPowerWords = true };
+        var filter = new OnScreenMessageFilter();
+        profile.SpellPowerWordOverrides["IN MANI"] = false;
+
+        Assert.False(filter.IsMuted(profile, "In Mani", 0, type: MessageType.Spell));
+        Assert.True(filter.IsMuted(profile, "In Vas Mani", 1, type: MessageType.Spell));
+    }
+
     private const string Absorption = "an Ebony Horror's spell is absorbed by your magical protection!";
     private const string Cooldown = "You must wait to use something again.";
 

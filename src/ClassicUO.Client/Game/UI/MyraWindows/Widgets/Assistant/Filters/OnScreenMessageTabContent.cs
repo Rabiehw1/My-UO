@@ -2,6 +2,8 @@
 using System;
 using System.Linq;
 using ClassicUO.Configuration;
+using ClassicUO.Game.Data;
+using ClassicUO.Game.Managers.ShardSpells;
 using ClassicUO.Game.UI.MyraWindows.Theme;
 using Myra.Graphics2D.UI;
 
@@ -43,13 +45,7 @@ internal static class OnScreenMessageTabContent
                 profile.ReduceFrozenMessages = value;
                 profile.Save();
             }, TazLang.Get("assistant_filters_frozen"))));
-        root.Widgets.Add(DesktopAssistantTheme.Group(TazLang.Get("assistant_filters_spell_words"),
-            Text("assistant_filters_spell_words_help"),
-            MyraCheckButton.CreateWithCallback(profile.MuteSpellPowerWords, value =>
-            {
-                profile.MuteSpellPowerWords = value;
-                profile.Save();
-            }, TazLang.Get("assistant_filters_mute_power_words"))));
+        root.Widgets.Add(BuildSpellPicker(profile));
         root.Widgets.Add(DesktopAssistantTheme.Group(TazLang.Get("assistant_filters_phrases"),
             Text("assistant_filters_phrases_help"), input, DesktopAssistantForm.Actions(add), status, rules));
 
@@ -128,6 +124,72 @@ internal static class OnScreenMessageTabContent
                 }, destructive: true), row++, 2);
             }
             rules.Widgets.Add(grid);
+        }
+    }
+
+    private static Widget BuildSpellPicker(Profile profile)
+    {
+        var picker = new VerticalStackPanel { Visible = false, Spacing = 4 };
+        var rows = new VerticalStackPanel();
+        var search = new MyraInputBox { HintText = TazLang.Get("assistant_filters_spell_search") };
+        var overrides = profile.SpellPowerWordOverrides ??= new();
+        var entries = SpellDefinition.GetAllSpells().Concat(SpellDefinition.WordToTargettype.Values)
+            .Select(spell => (spell.Name, Words: spell.PowerWords))
+            .Concat(ShardSpellCatalog.Books.SelectMany(book => book.Spells).Select(spell => (spell.Name, Words: spell.PowerWords ?? "")))
+            .Where(spell => !string.IsNullOrWhiteSpace(spell.Words))
+            .GroupBy(spell => spell.Words.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => (Name: string.Join(" / ", group.Select(spell => spell.Name).Distinct(StringComparer.OrdinalIgnoreCase)), Words: group.Key))
+            .OrderBy(spell => spell.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var toggle = DesktopAssistantForm.Button(TazLang.Get("assistant_filters_pick_spell_words"), () =>
+        {
+            picker.Visible = !picker.Visible;
+            if (picker.Visible)
+                Refresh();
+        });
+        picker.Widgets.Add(search);
+        picker.Widgets.Add(DesktopAssistantForm.Actions(
+            DesktopAssistantForm.Button(TazLang.Get("assistant_filters_show_all_spell_words"), () => SetAll(false)),
+            DesktopAssistantForm.Button(TazLang.Get("assistant_filters_mute_all_spell_words"), () => SetAll(true))));
+        picker.Widgets.Add(new ScrollViewer { Content = rows, MaxHeight = 280, ShowHorizontalScrollBar = false });
+        search.TextChangedByUser += (_, _) => Refresh();
+
+        return DesktopAssistantTheme.Group(TazLang.Get("assistant_filters_spell_words"),
+            Text("assistant_filters_spell_words_help"), DesktopAssistantForm.Actions(toggle), picker);
+
+        void Refresh()
+        {
+            rows.Widgets.Clear();
+            string query = search.Text?.Trim() ?? "";
+            foreach (var spell in entries)
+            {
+                if (!spell.Name.Contains(query, StringComparison.OrdinalIgnoreCase) &&
+                    !spell.Words.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                string key = spell.Words.ToUpperInvariant();
+                bool muted = overrides.TryGetValue(key, out bool value) ? value : profile.MuteSpellPowerWords;
+                rows.Widgets.Add(MyraCheckButton.CreateWithCallback(muted, mute =>
+                {
+                    if (mute == profile.MuteSpellPowerWords)
+                        overrides.Remove(key);
+                    else
+                        overrides[key] = mute;
+                    profile.Save();
+                }, $"{spell.Name} ({spell.Words})"));
+            }
+
+            if (rows.Widgets.Count == 0)
+                rows.Widgets.Add(Text("assistant_filters_no_matching_spells"));
+        }
+
+        void SetAll(bool mute)
+        {
+            profile.MuteSpellPowerWords = mute;
+            overrides.Clear();
+            profile.Save();
+            Refresh();
         }
     }
 

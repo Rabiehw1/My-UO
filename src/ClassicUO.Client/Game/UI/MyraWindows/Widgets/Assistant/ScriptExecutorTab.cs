@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Linq;
+using ClassicUO.Configuration;
 using ClassicUO.Game.UI.MyraWindows.Theme;
 using ClassicUO.LegionScripting;
 using Myra.Graphics2D.UI;
@@ -33,25 +34,32 @@ internal sealed class ScriptExecutorTab : VerticalStackPanel
 
     internal static Widget BuildAutorun() =>
         DesktopAssistantTheme.Group("Autorun",
-            new MyraLabel("Choose one script to start when this character logs in.", MyraLabel.TextStyle.P) { Wrap = true },
+            new MyraLabel(TazLang.Get("assistant_startup_help"), MyraLabel.TextStyle.P) { Wrap = true },
             BuildAutorunPicker());
 
-    /// <summary>Drop-down choosing the script that starts when this character logs in; saves on change.</summary>
-    /// <returns>The picker widget.</returns>
+    /// <summary>Chooses a single startup action for the current character.</summary>
     internal static Widget BuildAutorunPicker()
     {
         var scripts = Legion.LoadedScripts.OrderBy(script => script.RelativePath, StringComparer.OrdinalIgnoreCase).ToArray();
         string autoRunPath = Legion.AutoRunPath;
         var autorun = Combo("None", scripts);
+        int trainerIndex = scripts.Length + 1;
+        autorun.ListView.Widgets.Add(new Label { Text = TazLang.Get("assistant_startup_trainer") });
         int autoIndex = Array.FindIndex(scripts, script => script.RelativePath == autoRunPath);
+        int missingIndex = trainerIndex + 1;
         if (autoIndex < 0 && autoRunPath.Length > 0)
             autorun.ListView.Widgets.Add(new Label { Text = $"Missing: {autoRunPath}" });
 
-        autorun.ListView.SelectedIndex = autoIndex >= 0 ? autoIndex + 1
-            : autoRunPath.Length > 0 ? scripts.Length + 1 : 0;
+        autorun.ListView.SelectedIndex = Legion.AutoRunTrainer ? trainerIndex
+            : autoIndex >= 0 ? autoIndex + 1 : autoRunPath.Length > 0 ? missingIndex : 0;
         autorun.ListView.SelectedIndexChanged += (_, _) =>
         {
-            if (autorun.ListView.SelectedIndex is int index && index <= scripts.Length)
+            if (autorun.ListView.SelectedIndex is not int index)
+                return;
+
+            if (index == trainerIndex)
+                Legion.SetAutoRunTrainer();
+            else if (index >= 0 && index <= scripts.Length)
                 Legion.SetAutoRun(index == 0 ? null : scripts[index - 1]);
         };
         return autorun;

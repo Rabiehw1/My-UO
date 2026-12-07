@@ -22,6 +22,9 @@ public sealed class TrainerSettings
     /// <summary>Skill IDs ticked for training.</summary>
     public List<string> Selected { get; set; } = [];
 
+    /// <summary>Skills selected the last time training started successfully.</summary>
+    public List<string>? LastStartedSkills { get; set; }
+
     public uint SmeltTool { get; set; }
     public uint UnstitchTool { get; set; }
     public List<TrainerTarget> BeggingVendors { get; set; } = [];

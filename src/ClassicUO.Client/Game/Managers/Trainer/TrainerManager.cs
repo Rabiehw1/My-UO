@@ -2,6 +2,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ClassicUO.Configuration;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.UI.Gumps;
@@ -64,6 +65,25 @@ internal sealed class TrainerManager
 
     #region Public methods
 
+    internal void StartLastUsed()
+    {
+        if (ProfileManager.CurrentProfile is not { } profile || World.Instance?.Player == null)
+            return;
+
+        TrainerSettings settings = profile.Trainer;
+        var skills = (settings.LastStartedSkills ?? settings.Selected)
+            .Where(id => TrainerCatalog.Find(id) != null)
+            .ToList();
+        if (skills.Count == 0)
+        {
+            GameActions.Print(TazLang.Get("trainer_no_startup_selection"), Constants.HUE_WARN);
+            return;
+        }
+
+        settings.Selected = skills;
+        Start();
+    }
+
     /// <summary>Starts training the ticked skills, the first use right away.</summary>
     /// <returns>False with a message printed when nothing is ticked or scripting is not ready.</returns>
     public bool Start()
@@ -76,6 +96,12 @@ internal sealed class TrainerManager
         {
             GameActions.Print(TazLang.Get("trainer_nothing_selected"), Constants.HUE_WARN);
             return false;
+        }
+
+        if (profile.Trainer.LastStartedSkills?.SequenceEqual(profile.Trainer.Selected) != true)
+        {
+            profile.Trainer.LastStartedSkills = [.. profile.Trainer.Selected];
+            profile.Save();
         }
 
         _profile = profile;

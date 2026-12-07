@@ -1016,6 +1016,7 @@ namespace ClassicUO.Configuration
         public bool ReduceFrozenMessages { get; set; }
         public Game.Managers.Trainer.TrainerSettings Trainer { get; set; } = new();
         public bool MuteSpellPowerWords { get; set; }
+        public Dictionary<string, bool> SpellPowerWordOverrides { get; set; } = new();
         public Dictionary<string, bool> OnScreenMessagePhrases { get; set; } = new();
         public bool DisableAutolootCorpseRetry { get; set; } = false;
         public bool DisableWeather { get; set; }

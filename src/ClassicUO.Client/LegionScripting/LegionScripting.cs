@@ -9,6 +9,7 @@ using System.Threading.Tasks;
 using ClassicUO.Configuration;
 using ClassicUO.Game;
 using ClassicUO.Game.Managers;
+using ClassicUO.Game.Managers.Trainer;
 using ClassicUO.Utility.Logging;
 using IronPython.Hosting;
 using Microsoft.Scripting.Hosting;
@@ -330,12 +331,21 @@ namespace ClassicUO.LegionScripting
             }
         }
 
-        public static string AutoRunPath =>
+        // Stored in the existing per-character slot. Script paths always include a file extension.
+        private const string TrainerStartupAction = "trainer:";
+
+        private static string StartupAction =>
             LScriptSettings?.AutoRunScriptPaths.GetValueOrDefault(CharacterKey()) ?? "";
 
-        public static void SetAutoRun(ScriptFile script)
+        public static bool AutoRunTrainer => StartupAction == TrainerStartupAction;
+        public static string AutoRunPath => AutoRunTrainer ? "" : StartupAction;
+
+        public static void SetAutoRun(ScriptFile script) => SetStartupAction(script?.RelativePath ?? "");
+        public static void SetAutoRunTrainer() => SetStartupAction(TrainerStartupAction);
+
+        private static void SetStartupAction(string action)
         {
-            LScriptSettings.AutoRunScriptPaths[CharacterKey()] = script?.RelativePath ?? "";
+            LScriptSettings.AutoRunScriptPaths[CharacterKey()] = action;
             SaveScriptSettings();
         }
 
@@ -367,6 +377,12 @@ namespace ClassicUO.LegionScripting
 
                 if (path.Length == 0)
                     GameActions.Print(_world, "Choose one startup script in Script Executor.", Constants.HUE_WARN);
+            }
+
+            if (path == TrainerStartupAction)
+            {
+                TrainerManager.Instance.StartLastUsed();
+                return;
             }
 
             if (!string.IsNullOrEmpty(path) && LoadedScripts.FirstOrDefault(script => script.RelativePath == path) is { } startup)
