@@ -52,6 +52,9 @@ internal sealed class MageCraft(World world)
         && !_legacyBetaTools.Contains(_recipe.Tool);
     private readonly HashSet<MageCraftTool> _legacyBetaTools = new();
     private Step _betaNextStep;
+    private long _betaReplyAt;
+    private bool _betaLoopFinished;
+    private int _betaJournalMade;
     private readonly HashSet<string> _betaCategories = new(StringComparer.OrdinalIgnoreCase);
     private string? _lastIssue;
 
@@ -116,7 +119,7 @@ internal sealed class MageCraft(World world)
         _step = Step.Ready;
         Status = "Starting craft queue.";
         world.ServerGumpReceived += OnGump;
-        EventSink.RawMessageReceived += ObserveMeditation;
+        EventSink.RawMessageReceived += ObserveMessage;
         return true;
     }
 
@@ -153,6 +156,9 @@ internal sealed class MageCraft(World world)
 
         if (_pendingMenu is { } gump)
         {
+            if (BetaPotion && Time.Ticks < _betaReplyAt)
+                return;
+
             _pendingMenu = null;
             if (_pendingButton == 0)
             {
@@ -170,6 +176,9 @@ internal sealed class MageCraft(World world)
                     {
                         _repliedToMenu = true;
                         AwaitResult();
+                        _betaLoopFinished = false;
+                        _betaJournalMade = 0;
+                        _deadline = Time.Ticks + 30000;
                         RecordTrainingUse();
                     }
                     else
@@ -198,11 +207,20 @@ internal sealed class MageCraft(World world)
             }
         }
 
+        if (_step == Step.Result && BetaPotion && !_betaLoopFinished)
+        {
+            if (Time.Ticks >= _deadline)
+                Finish($"Stopped after crafting {_made} of {_requested}. The beta shard did not confirm that the alchemy loop finished.");
+            return;
+        }
+
         if (_step == Step.Result && (_recipe!.Tool != MageCraftTool.Spellbook || _repliedToMenu) && Time.Ticks >= _nextResultCheck)
         {
             _nextResultCheck = Time.Ticks + 200;
             int produced = CountNewOutput();
-            if (_unexpectedOutput)
+            if (BetaPotion)
+                produced = Math.Max(produced, _betaJournalMade);
+            if (_unexpectedOutput && (!BetaPotion || _betaJournalMade == 0))
             {
                 Skip("The shard made a different recipe.");
                 return;
@@ -462,9 +480,24 @@ internal sealed class MageCraft(World world)
         return true;
     }
 
-    private void ObserveMeditation(object? sender, MessageEventArgs message)
+    private void ObserveMessage(object? sender, MessageEventArgs message)
     {
-        if (_recipe?.Tool != MageCraftTool.Spellbook || message.TextType != TextType.SYSTEM)
+        if (message.TextType != TextType.SYSTEM)
+            return;
+
+        if (BetaPotion && _step == Step.Result)
+        {
+            if (MageCraftMenu.IsBetaPotionMade(_recipe!, message.Text))
+                _betaJournalMade++;
+            else if (!_betaLoopFinished && MageCraftMenu.IsBetaLoopFinished(message.Text))
+            {
+                _betaLoopFinished = true;
+                _deadline = Time.Ticks + 2500;
+            }
+            return;
+        }
+
+        if (_recipe?.Tool != MageCraftTool.Spellbook)
             return;
 
         if (message.Text.Contains(MeditationMessages.Start, StringComparison.OrdinalIgnoreCase))
@@ -644,17 +677,22 @@ internal sealed class MageCraft(World world)
             title.Trim().Equals("What would you like to do?", StringComparison.OrdinalIgnoreCase))
         {
             (int Index, ushort Graphic, ushort Hue) choice = default;
+            bool betaAmbiguous = false;
             for (int index = 1; index <= count; index++)
             {
                 ushort graphic = entries.ReadUInt16BE(), hue = entries.ReadUInt16BE();
                 string label = entries.ReadASCII(entries.ReadUInt8());
+                if (MageCraftMenu.IsRecordedBetaPotionAction(index, graphic, hue))
+                {
+                    choice = (index, graphic, hue);
+                    break;
+                }
                 if (!MageCraftMenu.IsBetaMakePotion(label, graphic, count))
                     continue;
-                if (choice.Index != 0)
-                    return false;
+                betaAmbiguous |= choice.Index != 0;
                 choice = (index, graphic, hue);
             }
-            if (choice.Index == 0)
+            if (choice.Index == 0 || betaAmbiguous)
                 return false;
 
             _step = Step.BetaRecipe;
@@ -822,7 +860,9 @@ internal sealed class MageCraft(World world)
             if (!text.Any(label => MageCraftRecipe.Normalize(label) is "alchemy menu plus" or "alchemy menu"))
                 return;
 
-            if (MageCraftMenu.FindBetaRecipeReply(gump, recipe) is int recipeButton)
+            int? recordedRecipe = recipe.Name == "Phandel's Fine Intellect" &&
+                text.Any(MatchesRecipe) ? MageCraftMenu.FindRecordedBetaReply(gump, MageCraftMenu.BetaPhandelFineIntellect) : null;
+            if ((recordedRecipe ?? MageCraftMenu.FindBetaRecipeReply(gump, recipe)) is int recipeButton)
             {
                 QueueBetaReply(recipeButton, Step.BetaMake);
                 return;
@@ -830,9 +870,11 @@ internal sealed class MageCraft(World world)
 
             foreach (string category in MageCraftMenu.BetaCategories)
             {
+                int? recordedCategory = category == "Intellect & Might"
+                    ? MageCraftMenu.FindRecordedBetaReply(gump, MageCraftMenu.BetaIntellectAndMight) : null;
                 if (_betaCategories.Contains(category) ||
-                    MageCraftMenu.FindReply(gump, label => MageCraftMenu.PlainLabel(label).Equals(category,
-                        StringComparison.OrdinalIgnoreCase), activePageOnly: true) is not int categoryButton)
+                    (recordedCategory ?? MageCraftMenu.FindReply(gump, label => MageCraftMenu.PlainLabel(label).Equals(category,
+                        StringComparison.OrdinalIgnoreCase), activePageOnly: true)) is not int categoryButton)
                     continue;
 
                 _betaCategories.Add(category);
@@ -843,7 +885,8 @@ internal sealed class MageCraft(World world)
             Skip("The beta alchemy menu no longer offers this potion.", tryNextRecipe: true);
         }
         else if (_step == Step.BetaMake && text.Any(MatchesRecipe) &&
-                 MageCraftMenu.FindReply(gump, MageCraftMenu.IsBetaCraftAction, activePageOnly: true) is int makeButton)
+                 (MageCraftMenu.FindRecordedBetaReply(gump, MageCraftMenu.BetaMakeNow) ??
+                  MageCraftMenu.FindReply(gump, MageCraftMenu.IsBetaCraftAction, activePageOnly: true)) is int makeButton)
         {
             foreach (string line in text)
             {
@@ -874,6 +917,7 @@ internal sealed class MageCraft(World world)
             _pendingMenu = gump;
             _pendingButton = button;
             _betaNextStep = next;
+            _betaReplyAt = Time.Ticks + 250;
         }
     }
 
@@ -1021,7 +1065,7 @@ internal sealed class MageCraft(World world)
                 AlchemyTrainer.Reset();
         }
         world.ServerGumpReceived -= OnGump;
-        EventSink.RawMessageReceived -= ObserveMeditation;
+        EventSink.RawMessageReceived -= ObserveMessage;
         _step = Step.Idle;
         _training = false;
         _recipe = null;

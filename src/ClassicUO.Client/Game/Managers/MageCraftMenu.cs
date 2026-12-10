@@ -78,6 +78,34 @@ internal static class MageCraftMenu
         };
     }
 
+    internal const uint BetaAlchemyGump = 0x01058D08;
+    internal const int BetaIntellectAndMight = 910000;
+    internal const int BetaPhandelFineIntellect = 65358;
+    internal const int BetaMakeNow = 900005;
+
+    internal static bool IsRecordedBetaPotionAction(int index, ushort graphic, ushort hue) =>
+        index == 1 && graphic == 0x0F0C && hue == 0;
+
+    internal static bool IsBetaLoopFinished(string text) =>
+        PlainLabel(text).TrimEnd('.').Equals("You finished looping", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsBetaPotionMade(MageCraftRecipe recipe, string text)
+    {
+        const string start = "You make ";
+        const string end = " and put it in your pack";
+        string line = PlainLabel(text).TrimEnd('.');
+        return line.StartsWith(start, StringComparison.OrdinalIgnoreCase) &&
+            line.EndsWith(end, StringComparison.OrdinalIgnoreCase) &&
+            line.Length > start.Length + end.Length &&
+            recipe.Matches(line[start.Length..^end.Length]);
+    }
+
+    internal static int? FindRecordedBetaReply(Gump gump, int reply) =>
+        gump.ServerSerial == BetaAlchemyGump &&
+        gump.FindControls<Button>().Any(button => !button.IsDisposed && button.ButtonID == reply &&
+            button.ButtonAction == ButtonAction.Activate && (button.Page == 0 || button.Page == Math.Max(1, gump.ActivePage)))
+            ? reply : null;
+
     internal static readonly string[] BetaCategories =
         ["Intellect & Might", "Protection", "Healing & Refresh", "Utility", "Mage Specialist", "Rebirth"];
 

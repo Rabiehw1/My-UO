@@ -7,6 +7,19 @@ namespace ClassicUO.UnitTests.Game.Managers;
 
 public sealed class MageCraftMenuTests
 {
+    [Fact]
+    public void MatchesRecordedBetaPotionAndJournalReplies()
+    {
+        var recipe = MageCraftRecipes.All.Single(entry => entry.Name == "Phandel's Fine Intellect");
+
+        Assert.True(MageCraftMenu.IsRecordedBetaPotionAction(1, 0x0F0C, 0));
+        Assert.False(MageCraftMenu.IsRecordedBetaPotionAction(2, 0x0F0C, 0));
+        Assert.True(MageCraftMenu.IsBetaPotionMade(recipe, "You make Phandel's Fine Intellect and put it in your pack."));
+        Assert.False(MageCraftMenu.IsBetaPotionMade(recipe, "You make Phandel's Fabulous Intellect and put it in your pack."));
+        Assert.False(MageCraftMenu.IsBetaLoopFinished("Looping [1 more to go]."));
+        Assert.True(MageCraftMenu.IsBetaLoopFinished("You finished looping."));
+    }
+
     [Theory]
     [InlineData("Dragon's Blood (1) -- Dragon's Blood (9988 available)", "Dragon's Blood", 1, 9988)]
     [InlineData("Greater Strength Potion [2] -- Greater Strength Potion [1,250 available]", "Greater Strength Potion", 2, 1250)]
