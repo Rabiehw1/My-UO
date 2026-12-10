@@ -13,7 +13,6 @@ namespace ClassicUO.Game.Managers;
 
 internal sealed class WeaponSwitchManager
 {
-    private const int DisarmTimeout = 600;
     private const int MoveDelay = 200;
     private const int MoveTimeout = 3000;
     private const int NoteDuration = 3500;
@@ -26,7 +25,6 @@ internal sealed class WeaponSwitchManager
     private (uint Target, bool Alternate)? _lastSwitch;
     private uint _moving;
     private bool _equipping;
-    private long _disarmUntil;
     private bool _waitingForServerEquip;
     private long _nextAction;
     private long _deadline;
@@ -81,19 +79,10 @@ internal sealed class WeaponSwitchManager
 
         _request = request;
         long now = Time.Ticks;
-        _disarmUntil = 0;
         _waitingForServerEquip = false;
         _nextAction = now;
 
-        uint right = player.FindItemByLayer(Layer.OneHanded)?.Serial ?? 0;
-        uint left = player.FindItemByLayer(Layer.TwoHanded)?.Serial ?? 0;
-        if (IsExtra(right, set) || IsExtra(left, set))
-        {
-            _disarmUntil = now + DisarmTimeout;
-            GameActions.Say(".disarm");
-        }
-
-        _deadline = now + DisarmTimeout + Math.Max(0, GlobalActionCooldown.CooldownDuration) + MoveTimeout;
+        _deadline = now + Math.Max(0, GlobalActionCooldown.CooldownDuration) + MoveTimeout;
     }
 
     public void Update(World world)
@@ -121,11 +110,6 @@ internal sealed class WeaponSwitchManager
 
         uint right = player.FindItemByLayer(Layer.OneHanded)?.Serial ?? 0;
         uint left = player.FindItemByLayer(Layer.TwoHanded)?.Serial ?? 0;
-        // .disarm may clear both hands in separate updates. Wait for both or fall back to moving what's left.
-        if (now < _disarmUntil && (right != 0 || left != 0))
-            return;
-
-        _disarmUntil = 0;
         if (_moving != 0)
         {
             bool inHand = _moving == right || _moving == left;

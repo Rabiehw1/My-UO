@@ -133,6 +133,11 @@ internal sealed class RepairBagRun(World world)
 
     internal void UseAutomaticTools() => _selectedTools.Clear();
 
+    internal bool HasMendingOil => FindSupply(Method.MendingOil, tool: true) != null;
+
+    internal Method PreferredMethod(Method method, bool hasOil) =>
+        hasOil && !_selectedTools.ContainsKey(method) ? Method.MendingOil : method;
+
     private bool ToolInReach(Item item)
     {
         if (world.Player is not { } player)
@@ -357,7 +362,8 @@ internal sealed class RepairBagRun(World world)
         }
 
         world.OPL.TryGetNameAndData(item.Serial, out string displayName, out _);
-        _order = _order with { Method = Classify(item.ItemData.Name, item.OriginalGraphic, displayName ?? item.OPLName ?? item.Name) };
+        Method craft = Classify(item.ItemData.Name, item.OriginalGraphic, displayName ?? item.OPLName ?? item.Name);
+        _order = _order with { Method = PreferredMethod(craft, HasMendingOil) };
 
         if (FindMissingSupply(_order.Method) is { } missing)
         {

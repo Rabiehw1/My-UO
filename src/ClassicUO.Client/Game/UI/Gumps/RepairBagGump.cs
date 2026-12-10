@@ -54,7 +54,7 @@ internal sealed class RepairBagGump : Gump
     private Item? _root, _opening;
     private long _nextScan, _openDeadline, _nextReviewCheck;
     private int _unreadableBags;
-    private bool _scanning, _waitingForProperties, _reviewing;
+    private bool _scanning, _waitingForProperties, _reviewing, _reviewHasOil;
 
     internal static void Open(World world)
     {
@@ -109,7 +109,7 @@ internal sealed class RepairBagGump : Gump
             else
                 _status.Text = "Select a bag in your backpack.";
         }) { IsEnabled = _liveShard });
-        _automatic.SetTooltip("Use automatic tool selection for all crafts.");
+        _automatic.SetTooltip("Clear selected tools. Use carried mending oil first, then find craft tools automatically.");
         _repairAll = Add(new PanelButton(PanelWidth - 154, FooterY + 10, 138, 32, "Repair All", StartRepair)
             { IsEnabled = false });
     }
@@ -273,6 +273,11 @@ internal sealed class RepairBagGump : Gump
             {
                 _nextReviewCheck = now + 1000;
                 UpdateToolButtons();
+                if (_reviewing && _reviewHasOil != _run.HasMendingOil)
+                {
+                    ShowReview();
+                    return;
+                }
                 if (_reviewing && RefreshMissing())
                 {
                     UpdateOrders();
@@ -360,6 +365,7 @@ internal sealed class RepairBagGump : Gump
     private void ShowReview(string? message = null)
     {
         _groups.Clear();
+        _reviewHasOil = _run.HasMendingOil;
         foreach (uint serial in _itemSerials)
         {
             if (_root == null || World.Items.Get(serial) is not { } item || !IsInside(item, _root.Serial) ||
@@ -372,7 +378,8 @@ internal sealed class RepairBagGump : Gump
                 continue;
 
             string displayName = string.IsNullOrWhiteSpace(name) ? item.OPLName ?? item.Name ?? $"Item 0x{item.Serial:X}" : name;
-            RepairBagRun.Method method = RepairBagRun.Classify(item.ItemData.Name, item.OriginalGraphic, displayName);
+            RepairBagRun.Method craft = RepairBagRun.Classify(item.ItemData.Name, item.OriginalGraphic, displayName);
+            RepairBagRun.Method method = _run.PreferredMethod(craft, _reviewHasOil);
             if (!_groups.TryGetValue(method, out var group))
                 _groups[method] = group = new List<ReviewItem>();
 
