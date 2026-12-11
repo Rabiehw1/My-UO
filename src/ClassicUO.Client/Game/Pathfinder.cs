@@ -97,6 +97,8 @@ namespace ClassicUO.Game
         /// </summary>
         public event Action<int, int> OnComputedPathStepFailed;
 
+        private uint _computedDoor;
+        private long _computedDoorDeadline;
         private bool _computedPathActive;
 
         public Pathfinder(World world)
@@ -1237,28 +1239,21 @@ namespace ClassicUO.Game
 
                     _world.Player.GetEndPosition(out int x, out int y, out sbyte z, out Direction dir);
 
-                    if (dir == (Direction)p.Direction)
-                    {
-                        _pointIndex++;
-                    }
+                    if (_computedPathActive && WaitForRouteDoor(p, p.X, p.Y, z))
+                        return;
 
                     if (!_world.Player.Walk((Direction)p.Direction, _run))
                     {
-                        // For computed paths (WorldMap nav), give the pathfinder a chance to replan
-                        // around the blocked tile — likely a dynamic item not in statics.mul.
-                        // Tear down first so the hook can safely issue a new StartComputedPath.
-                        if (_computedPathActive && OnComputedPathStepFailed != null)
-                        {
-                            var hook = OnComputedPathStepFailed;
-                            int blockedX = p.X;
-                            int blockedY = p.Y;
-                            StopAutoWalk();
-                            hook.Invoke(blockedX, blockedY);
-                        }
-                        else
-                        {
-                            StopAutoWalk();
-                        }
+                        if (_computedPathActive && p.X != x && p.Y != y &&
+                            (WaitForRouteDoor(p, p.X, y, z) || WaitForRouteDoor(p, x, p.Y, z)))
+                            return;
+
+                        FailAutoWalkStep(p);
+                    }
+                    else if (dir == (Direction)p.Direction)
+                    {
+                        _computedDoor = 0;
+                        _pointIndex++;
                     }
                 }
                 else
@@ -1267,6 +1262,49 @@ namespace ClassicUO.Game
                     ClearAutoWalk();
                 }
             }
+        }
+
+        private bool WaitForRouteDoor(PathNode step, int doorX, int doorY, sbyte z)
+        {
+            PlayerMobile player = _world.Player;
+            Profile profile = ProfileManager.CurrentProfile;
+            if (!profile.AutoOpenDoors || player.IsDead || (player.IsHidden && !profile.AutoOpenDoorsIfHidden))
+                return false;
+
+            GameObject tile = _world.Map.GetTile(doorX, doorY, false);
+            while (tile?.TPrevious != null)
+                tile = tile.TPrevious;
+
+            long now = Environment.TickCount64;
+            for (; tile != null; tile = tile.TNext)
+            {
+                if (tile is not Item { IsDestroyed: false } door || !door.ItemData.IsDoor ||
+                    DoorData.IsOpenDoor(door.Graphic) || Math.Abs(door.Z - z) >= Constants.DEFAULT_BLOCK_HEIGHT)
+                    continue;
+
+                // Let outstanding movement reach the tile before trying to interact with the door.
+                if (Math.Max(Math.Abs(player.X - doorX), Math.Abs(player.Y - doorY)) > 1)
+                    return true;
+
+                if (_computedDoor != door.Serial)
+                {
+                    _computedDoor = door.Serial;
+                    _computedDoorDeadline = now + 1500;
+                    GameActions.DoubleClick(_world, door.Serial, ignoreQueue: true);
+                }
+                else if (now >= _computedDoorDeadline)
+                    FailAutoWalkStep(step);
+                return true;
+            }
+
+            return false;
+        }
+
+        private void FailAutoWalkStep(PathNode step)
+        {
+            var failed = _computedPathActive ? OnComputedPathStepFailed : null;
+            StopAutoWalk();
+            failed?.Invoke(step.X, step.Y);
         }
 
         public void StopAutoWalk()
@@ -1281,6 +1319,7 @@ namespace ClassicUO.Game
             AutoWalking = false;
             _run = false;
             _computedPathActive = false;
+            _computedDoor = 0;
             CleanupPathfinding();
         }
 

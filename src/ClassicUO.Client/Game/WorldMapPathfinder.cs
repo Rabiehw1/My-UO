@@ -58,13 +58,6 @@ namespace ClassicUO.Game
         /// <summary>Add a tile to the dynamic-block set so the next search routes around it.</summary>
         public static void MarkDynamicBlock(int x, int y) => _dynamicBlocks.TryAdd(PackKey(x, y), 0);
 
-        /// <summary>
-        /// Per-search snapshot of tiles blocked by player houses.
-        /// Captured on the main thread before the worker starts, then read-only for the
-        /// duration of the search. Protected by _running: only one search can own this field.
-        /// </summary>
-        private static HashSet<long> _houseBlocks;
-
         // Direction layout matching ClassicUO.Game.Data.Direction:
         // 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW
         private static readonly int[] DX = { 0, 1, 1, 1, 0, -1, -1, -1 };
@@ -151,7 +144,7 @@ namespace ClassicUO.Game
         public static void FindPathAsync(int mapIndex, int startX, int startY, sbyte startZ,
                                          int destX, int destY, int snapRadius,
                                          Action<List<PathPoint>> onComplete,
-                                         List<HouseMultiSnapshot> houseMultis = null)
+                                         List<HouseMultiSnapshot> houseMultis = null, bool openDoors = false)
         {
             if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
             {
@@ -172,17 +165,15 @@ namespace ClassicUO.Game
                 var result = new List<PathPoint>();
                 try
                 {
-                    _houseBlocks = BuildHouseBlockSet(mapIndex, houseMultis);
-
-                    var chunkCache = new Dictionary<long, ChunkWalkData>(1024);
+                    var chunkCache = new WalkCache(IndexHouseTiles(houseMultis), openDoors);
 
                     int targetX = destX;
                     int targetY = destY;
                     bool canSearch = true;
 
-                    if (!TryGetWalkable(mapIndex, destX, destY, startZ, chunkCache, out _))
+                    if (!CanStandAt(mapIndex, destX, destY, chunkCache))
                     {
-                        if (!SnapToNearestWalkable(mapIndex, destX, destY, startZ, snapRadius, chunkCache,
+                        if (!SnapToNearestWalkable(mapIndex, destX, destY, snapRadius, chunkCache,
                                                     out targetX, out targetY))
                         {
                             canSearch = false;
@@ -203,7 +194,6 @@ namespace ClassicUO.Game
                 }
                 finally
                 {
-                    Volatile.Write(ref _houseBlocks, null);
                     Volatile.Write(ref _running, 0);
                 }
 
@@ -211,85 +201,54 @@ namespace ClassicUO.Game
             });
         }
 
-        /// <summary>
-        /// Walks the caller-supplied Multi snapshots and returns a HashSet of (x,y) keys
-        /// for tiles that are part of player-house ground-level footprints.
-        /// Runs entirely on the worker thread.
-        /// </summary>
-        private static HashSet<long> BuildHouseBlockSet(int mapIndex, List<HouseMultiSnapshot> multis)
+        private static Dictionary<long, List<HouseMultiSnapshot>> IndexHouseTiles(List<HouseMultiSnapshot> multis)
         {
-            if (multis == null || multis.Count == 0)
-                return null;
+            var chunks = new Dictionary<long, List<HouseMultiSnapshot>>();
+            if (multis == null)
+                return chunks;
 
-            var set = new HashSet<long>(multis.Count);
-            var tileData = Client.Game.UO.FileManager.TileData;
-            var maps = Client.Game.UO.FileManager.Maps;
-
-            // Block the entire ground-level footprint of each house (matches OrionUO behaviour).
-            // Ground-floor tiles sit at roughly landZ+7; band of 14 catches the full first
-            // storey while excluding upper floors (~+20) and rooftops.
-            const int GROUND_LEVEL_BAND = 14;
-            const int CHMOF_IGNORE_IN_RENDER = 0x40;
-
-            foreach (var m in multis)
+            foreach (HouseMultiSnapshot multi in multis)
             {
-                if (m.IsDestroyed) continue;
-                if (m.IsHousePreview) continue;
-                if ((m.State & CHMOF_IGNORE_IN_RENDER) != 0) continue;
+                if (multi.IsDestroyed || multi.IsHousePreview || (multi.State & 0x40) != 0)
+                    continue;
 
-                ushort graphic = m.Graphic;
-                if (graphic >= tileData.StaticData.Length) continue;
+                long key = PackKey(multi.X >> 3, multi.Y >> 3);
+                if (!chunks.TryGetValue(key, out var tiles))
+                    chunks[key] = tiles = new List<HouseMultiSnapshot>();
 
-                ref StaticTiles sd = ref tileData.StaticData[graphic];
-                if (sd.IsRoof) continue;
-
-                sbyte landZ = 0;
-                try
-                {
-                    ref IndexMap im = ref maps.GetIndex(mapIndex, m.X >> 3, m.Y >> 3);
-                    if (im.IsValid())
-                    {
-                        MapCellsArray cells = im.MapFile.ReadAt<MapBlock>((long)im.MapAddress).Cells;
-                        landZ = cells[ChunkCellIndex(m.X, m.Y)].Z;
-                    }
-                }
-                catch { }
-
-                if (m.Z > landZ + GROUND_LEVEL_BAND) continue;
-
-                set.Add(PackKey(m.X, m.Y));
+                tiles.Add(multi);
             }
 
-            return set.Count == 0 ? null : set;
+            return chunks;
         }
 
         /// <summary>
         /// Finds the nearest walkable tile to (cx, cy) within <paramref name="radius"/>,
         /// searching in expanding Chebyshev rings.
         /// </summary>
-        private static bool SnapToNearestWalkable(int mapIndex, int cx, int cy, sbyte fromZ, int radius,
-                                                   Dictionary<long, ChunkWalkData> cache, out int outX, out int outY)
+        private static bool SnapToNearestWalkable(int mapIndex, int cx, int cy, int radius,
+                                                   WalkCache cache, out int outX, out int outY)
         {
             for (int r = 1; r <= radius; r++)
             {
                 for (int dx = -r; dx <= r; dx++)
                 {
-                    if (TryGetWalkable(mapIndex, cx + dx, cy - r, fromZ, cache, out _))
+                    if (CanStandAt(mapIndex, cx + dx, cy - r, cache))
                     {
                         outX = cx + dx; outY = cy - r; return true;
                     }
-                    if (TryGetWalkable(mapIndex, cx + dx, cy + r, fromZ, cache, out _))
+                    if (CanStandAt(mapIndex, cx + dx, cy + r, cache))
                     {
                         outX = cx + dx; outY = cy + r; return true;
                     }
                 }
                 for (int dy = -r + 1; dy <= r - 1; dy++)
                 {
-                    if (TryGetWalkable(mapIndex, cx - r, cy + dy, fromZ, cache, out _))
+                    if (CanStandAt(mapIndex, cx - r, cy + dy, cache))
                     {
                         outX = cx - r; outY = cy + dy; return true;
                     }
-                    if (TryGetWalkable(mapIndex, cx + r, cy + dy, fromZ, cache, out _))
+                    if (CanStandAt(mapIndex, cx + r, cy + dy, cache))
                     {
                         outX = cx + r; outY = cy + dy; return true;
                     }
@@ -326,7 +285,7 @@ namespace ClassicUO.Game
         }
 
         private static List<PathPoint> FindPath(int mapIndex, int startX, int startY, sbyte startZ,
-                                                 int destX, int destY, Dictionary<long, ChunkWalkData> chunkCache,
+                                                 int destX, int destY, WalkCache chunkCache,
                                                  int myVersion, long deadlineTicks, int maxNodes)
         {
             var result = new List<PathPoint>();
@@ -341,14 +300,14 @@ namespace ClassicUO.Game
                 Parent = null, Direction = 0
             };
             openQueue.Enqueue(startNode, startNode.F);
-            bestG[PackKey(startX, startY)] = 0;
+            bestG[PackNode(startX, startY, startZ)] = 0;
 
             Node goal = null;
 
             while (openQueue.Count > 0 && nodeCount < maxNodes)
             {
                 Node current = openQueue.Dequeue();
-                long key = PackKey(current.X, current.Y);
+                long key = PackNode(current.X, current.Y, current.Z);
 
                 // Stale entry: PriorityQueue has no decrease-key so we push duplicates.
                 if (bestG.TryGetValue(key, out int knownG) && knownG < current.G)
@@ -369,6 +328,9 @@ namespace ClassicUO.Game
                     if (Environment.TickCount64 >= deadlineTicks) return result;
                 }
 
+                bool hasSource = TryGetTile(mapIndex, current.X, current.Y, chunkCache, out var source, out int sourceCell);
+                int ExitHeight(int direction) => hasSource ? source.ExitHeight(sourceCell, current.Z, direction) : current.Z;
+
                 for (int d = 0; d < 8; d++)
                 {
                     int nx = current.X + DX[d];
@@ -376,34 +338,45 @@ namespace ClassicUO.Game
 
                     if (nx < 0 || ny < 0) continue;
 
-                    if (!TryGetWalkable(mapIndex, nx, ny, current.Z, chunkCache, out sbyte nz))
+                    if (!TryGetTile(mapIndex, nx, ny, chunkCache, out var tile, out int cell))
                         continue;
 
-                    // Diagonal corner-cutting: both flanking cardinal tiles must be walkable.
-                    if ((d & 1) == 1)
+                    bool diagonal = (d & 1) != 0;
+                    if (diagonal &&
+                        (!CanStepTo(mapIndex, nx, current.Y, current.Z, chunkCache,
+                            allowDoors: false, exitZ: ExitHeight(DX[d] > 0 ? 2 : 6)) ||
+                         !CanStepTo(mapIndex, current.X, ny, current.Z, chunkCache,
+                            allowDoors: false, exitZ: ExitHeight(DY[d] > 0 ? 4 : 0))))
+                        continue;
+
+                    int climbFrom = ExitHeight(d);
+
+                    for (int i = -1, count = tile.Surfaces[cell]?.Count ?? 0; i < count; i++)
                     {
-                        if (!TryGetWalkable(mapIndex, current.X + DX[d], current.Y, current.Z, chunkCache, out _) ||
-                            !TryGetWalkable(mapIndex, current.X, current.Y + DY[d], current.Z, chunkCache, out _))
+                        if (!tile.TrySurface(cell, i, out Surface surface) ||
+                            !CanChangeElevation(current.Z, climbFrom, surface.EntryZ, surface.Z) ||
+                            !tile.HasClearance(cell, surface.Z, chunkCache.OpenDoors, out bool door) ||
+                            (diagonal && door))
                             continue;
+
+                        int stepCost = (diagonal ? 14 : 10) + Math.Abs(surface.Z - current.Z) + (door ? 15 : 0);
+                        int tentativeG = current.G + stepCost;
+                        long nKey = PackNode(nx, ny, surface.Z);
+
+                        if (bestG.TryGetValue(nKey, out int existingG) && existingG <= tentativeG)
+                            continue;
+
+                        bestG[nKey] = tentativeG;
+                        var neighbor = new Node
+                        {
+                            X = nx, Y = ny, Z = surface.Z,
+                            G = tentativeG,
+                            F = tentativeG + Heuristic(nx, ny, destX, destY),
+                            Parent = current,
+                            Direction = (byte)d
+                        };
+                        openQueue.Enqueue(neighbor, neighbor.F);
                     }
-
-                    int stepCost = (d & 1) == 0 ? 10 : 14;
-                    int tentativeG = current.G + stepCost;
-                    long nKey = PackKey(nx, ny);
-
-                    if (bestG.TryGetValue(nKey, out int existingG) && existingG <= tentativeG)
-                        continue;
-
-                    bestG[nKey] = tentativeG;
-                    var neighbor = new Node
-                    {
-                        X = nx, Y = ny, Z = nz,
-                        G = tentativeG,
-                        F = tentativeG + Heuristic(nx, ny, destX, destY),
-                        Parent = current,
-                        Direction = (byte)d
-                    };
-                    openQueue.Enqueue(neighbor, neighbor.F);
                 }
             }
 
@@ -422,6 +395,8 @@ namespace ClassicUO.Game
             return result;
         }
 
+        private static long PackNode(int x, int y, sbyte z) => ((long)x << 40) | ((long)(uint)y << 8) | (byte)z;
+
         private static long PackKey(int x, int y) => ((long)(uint)x << 32) | (uint)y;
 
         /// <summary>
@@ -436,56 +411,141 @@ namespace ClassicUO.Game
         // Raw-file walkability
         // -----------------------------------------------------------------
 
+        private readonly record struct Surface(sbyte Z, int EntryZ, int ExitZ);
+        private readonly record struct Obstacle(int Bottom, int Top, bool Door);
+
+        private sealed class WalkCache(Dictionary<long, List<HouseMultiSnapshot>> houses, bool openDoors)
+        {
+            internal readonly Dictionary<long, ChunkWalkData> Chunks = new(1024);
+            internal readonly Dictionary<long, List<HouseMultiSnapshot>> Houses = houses;
+            internal readonly bool OpenDoors = openDoors;
+        }
+
         private sealed class ChunkWalkData
         {
-            public readonly bool[] Walkable = new bool[64];
-            /// <summary>Immutable land Z from map.mul. Do NOT modify with statics.</summary>
-            public readonly sbyte[] LandZ = new sbyte[64];
-            /// <summary>Highest walkable surface Z; grows as Surface/Bridge statics are processed.</summary>
-            public readonly sbyte[] SurfaceZ = new sbyte[64];
+            public readonly bool[] LandWalkable = new bool[64];
+            public readonly Surface[] Land = new Surface[64];
+            public readonly (sbyte Top, sbyte Right, sbyte Left, sbyte Bottom)[] Corners = new (sbyte, sbyte, sbyte, sbyte)[64];
+            public readonly List<Surface>[] Surfaces = new List<Surface>[64];
+            public readonly List<Obstacle>[] Obstacles = new List<Obstacle>[64];
             public bool Invalid;
+
+            public bool TrySurface(int cell, int index, out Surface surface)
+            {
+                if (index >= 0)
+                {
+                    surface = Surfaces[cell][index];
+                    return true;
+                }
+
+                surface = Land[cell];
+                return LandWalkable[cell];
+            }
+
+            public bool HasClearance(int cell, int z, bool openDoors, out bool door)
+            {
+                door = false;
+                if (Obstacles[cell] is not { } obstacles)
+                    return true;
+
+                foreach (Obstacle obstacle in obstacles)
+                {
+                    if (obstacle.Top <= z || obstacle.Bottom >= z + Constants.DEFAULT_BLOCK_HEIGHT)
+                        continue;
+                    if (!obstacle.Door || !openDoors)
+                        return false;
+                    door = true;
+                }
+                return true;
+            }
+
+            public int ExitHeight(int cell, sbyte z, int direction)
+            {
+                int height = z;
+                if (LandWalkable[cell] && Land[cell].Z == z)
+                {
+                    var (top, right, left, bottom) = Corners[cell];
+                    int edge = direction switch
+                    {
+                        0 => (top + right) >> 1, 1 => right, 2 => (right + bottom) >> 1,
+                        3 => bottom, 4 => (bottom + left) >> 1, 5 => left,
+                        6 => (left + top) >> 1, _ => top
+                    };
+                    height = Math.Max(height, edge);
+                }
+
+                if (Surfaces[cell] is { } surfaces)
+                    foreach (Surface surface in surfaces)
+                        if (surface.Z == z)
+                            height = Math.Max(height, surface.ExitZ);
+
+                return height;
+            }
+
+            public void AddStatic(int cell, int z, StaticTiles tile)
+            {
+                int top = z + tile.Height;
+                if (tile.IsDoor)
+                {
+                    (Obstacles[cell] ??= new List<Obstacle>()).Add(new Obstacle(z, Math.Max(z + 1, top), true));
+                    return;
+                }
+
+                bool platform = tile.IsSurface || tile.IsBridge;
+                if (platform && !tile.IsImpassable && !tile.IsWall && !tile.IsRoof)
+                {
+                    int stand = tile.IsBridge ? z + tile.Height / 2 : top;
+                    if (stand is >= sbyte.MinValue and <= sbyte.MaxValue)
+                        (Surfaces[cell] ??= new List<Surface>()).Add(new Surface((sbyte)stand, tile.IsBridge ? z : stand, top));
+                    top = stand;
+                }
+
+                if (tile.IsImpassable || tile.IsWall || platform || tile.IsRoof)
+                    (Obstacles[cell] ??= new List<Obstacle>()).Add(new Obstacle(z, top, false));
+            }
         }
 
-        private static bool TryGetWalkable(int mapIndex, int x, int y, sbyte fromZ,
-                                           Dictionary<long, ChunkWalkData> cache, out sbyte surfaceZ)
+        internal static bool CanChangeElevation(int fromZ, int exitZ, int entryZ, int surfaceZ) =>
+            entryZ <= exitZ + 2 && surfaceZ >= fromZ - Constants.DEFAULT_BLOCK_HEIGHT;
+
+        private static bool CanStandAt(int mapIndex, int x, int y, WalkCache cache) =>
+            CanStepTo(mapIndex, x, y, null, cache, cache.OpenDoors);
+
+        private static bool CanStepTo(int mapIndex, int x, int y, int? fromZ, WalkCache cache, bool allowDoors, int? exitZ = null)
         {
-            long key = PackKey(x, y);
-
-            if (_dynamicBlocks.ContainsKey(key))
-            {
-                surfaceZ = 0;
+            if (!TryGetTile(mapIndex, x, y, cache, out var tile, out int cell))
                 return false;
-            }
 
-            var houseBlocks = _houseBlocks;
-            if (houseBlocks != null && houseBlocks.Contains(key))
-            {
-                surfaceZ = 0;
-                return false;
-            }
+            for (int i = -1, count = tile.Surfaces[cell]?.Count ?? 0; i < count; i++)
+                if (tile.TrySurface(cell, i, out Surface surface) &&
+                    (fromZ == null || CanChangeElevation(fromZ.Value, exitZ ?? fromZ.Value, surface.EntryZ, surface.Z)) &&
+                    tile.HasClearance(cell, surface.Z, allowDoors, out _))
+                    return true;
 
-            int cx = x >> 3;
-            int cy = y >> 3;
-            long chunkKey = PackKey(cx, cy);
-
-            if (!cache.TryGetValue(chunkKey, out ChunkWalkData data))
-            {
-                data = LoadChunk(mapIndex, cx, cy);
-                cache[chunkKey] = data;
-            }
-
-            if (data == null || data.Invalid)
-            {
-                surfaceZ = 0;
-                return false;
-            }
-
-            int idx = ChunkCellIndex(x, y);
-            surfaceZ = data.SurfaceZ[idx];
-            return data.Walkable[idx];
+            return false;
         }
 
-        private static ChunkWalkData LoadChunk(int mapIndex, int cx, int cy)
+        private static bool TryGetTile(int mapIndex, int x, int y, WalkCache cache, out ChunkWalkData data, out int cell)
+        {
+            cell = ChunkCellIndex(x, y);
+            if (_dynamicBlocks.ContainsKey(PackKey(x, y)))
+            {
+                data = null;
+                return false;
+            }
+
+            int cx = x >> 3, cy = y >> 3;
+            long key = PackKey(cx, cy);
+            if (!cache.Chunks.TryGetValue(key, out data))
+            {
+                cache.Houses.TryGetValue(key, out var houses);
+                cache.Chunks[key] = data = LoadChunk(mapIndex, cx, cy, houses);
+            }
+
+            return !data.Invalid;
+        }
+
+        private static ChunkWalkData LoadChunk(int mapIndex, int cx, int cy, List<HouseMultiSnapshot> houses)
         {
             try
             {
@@ -500,79 +560,59 @@ namespace ClassicUO.Game
                 var data = new ChunkWalkData();
                 var tileData = Client.Game.UO.FileManager.TileData;
 
-                // --- Land layer ---
                 MapCellsArray cells = im.MapFile.ReadAt<MapBlock>((long)im.MapAddress).Cells;
+                MapCellsArray east = Adjacent(cx + 1, cy), south = Adjacent(cx, cy + 1), southeast = Adjacent(cx + 1, cy + 1);
                 for (int i = 0; i < 64; i++)
                 {
+                    int x = i & 7, y = i >> 3;
                     ref readonly MapCells c = ref cells[i];
-                    sbyte lz = c.Z;
                     ushort landId = (ushort)(c.TileID & 0x3FFF);
-                    bool landOk = landId < tileData.LandData.Length
-                                  && !tileData.LandData[landId].IsImpassable;
-                    data.Walkable[i] = landOk;
-                    data.LandZ[i] = lz;
-                    data.SurfaceZ[i] = lz;
+                    data.LandWalkable[i] = landId < tileData.LandData.Length && landId != 2 &&
+                        (landId < 0x01AE || (landId > 0x01B5 && landId != 0x01DB)) &&
+                        !tileData.LandData[landId].IsImpassable;
+                    sbyte top = c.Z, right = top, left = top, bottom = top;
+                    if (data.LandWalkable[i] && tileData.LandData[landId].TexID != 0)
+                    {
+                        right = x < 7 ? cells[i + 1].Z : east[y << 3].Z;
+                        left = y < 7 ? cells[i + 8].Z : south[x].Z;
+                        bottom = x < 7 && y < 7 ? cells[i + 9].Z :
+                            x < 7 ? south[x + 1].Z : y < 7 ? east[(y + 1) << 3].Z : southeast[0].Z;
+                    }
+                    sbyte average = (sbyte)(Math.Abs(top - bottom) <= Math.Abs(left - right)
+                        ? (top + bottom) >> 1 : (left + right) >> 1);
+                    data.Land[i] = new Surface(average, Math.Min(Math.Min(top, bottom), Math.Min(left, right)), average);
+                    data.Corners[i] = (top, right, left, bottom);
                 }
-
-                // --- Static layer ---
-                // Two-bitmap rule:
-                //   hardBlocked = walls/trees/rocks/impassable furniture at ground level
-                //   hasSurface  = floor/bridge static you CAN stand on (lets you cross water)
-                // Final: (!hardBlocked) && (land_walkable || hasSurface)
-                // Elevation rule: only statics within ~6 Z of land count (ignores overhead arches, upper floors).
-                const int GROUND_LEVEL_THRESHOLD = 6;
 
                 if (im.StaticCount > 0)
                 {
-                    Span<bool> hardBlocked = stackalloc bool[64];
-                    Span<bool> hasSurface  = stackalloc bool[64];
-
                     var buf = ArrayPool<StaticsBlock>.Shared.Rent((int)im.StaticCount);
                     try
                     {
                         Span<StaticsBlock> span = buf.AsSpan(0, (int)im.StaticCount);
                         im.StaticFile.ReadAt((long)im.StaticAddress, MemoryMarshal.AsBytes(span));
-
-                        foreach (ref StaticsBlock sb in span)
-                        {
-                            int idx = ChunkCellIndex(sb.X, sb.Y);
-                            if ((uint)idx >= 64) continue;
-
-                            ushort staticId = sb.Color;
-                            if (staticId >= tileData.StaticData.Length) continue;
-
-                            ref StaticTiles sd = ref tileData.StaticData[staticId];
-
-                            if (sd.IsRoof) continue;
-
-                            if (sd.IsImpassable || sd.IsWall)
-                            {
-                                // Compare against LandZ (not SurfaceZ) so that elevated walls
-                                // (arch tops, plateau retaining walls) don't block ground level.
-                                if (sb.Z <= data.LandZ[idx] + GROUND_LEVEL_THRESHOLD)
-                                    hardBlocked[idx] = true;
-                            }
-                            else if (sd.IsSurface || sd.IsBridge)
-                            {
-                                hasSurface[idx] = true;
-                                sbyte top = (sbyte)Math.Clamp(sb.Z + (int)sd.Height, sbyte.MinValue, sbyte.MaxValue);
-                                if (top > data.SurfaceZ[idx])
-                                    data.SurfaceZ[idx] = top;
-                            }
-                        }
+                        foreach (ref StaticsBlock block in span)
+                            if (block.X < 8 && block.Y < 8 && block.Color < tileData.StaticData.Length)
+                                data.AddStatic(ChunkCellIndex(block.X, block.Y), block.Z, tileData.StaticData[block.Color]);
                     }
                     finally
                     {
                         ArrayPool<StaticsBlock>.Shared.Return(buf);
                     }
+                }
 
-                    for (int i = 0; i < 64; i++)
-                    {
-                        if (hardBlocked[i])
-                            data.Walkable[i] = false;
-                        else if (hasSurface[i])
-                            data.Walkable[i] = true;
-                    }
+                if (houses != null)
+                    foreach (HouseMultiSnapshot tile in houses)
+                        if (tile.Graphic < tileData.StaticData.Length)
+                            data.AddStatic(ChunkCellIndex(tile.X, tile.Y), tile.Z, tileData.StaticData[tile.Graphic]);
+
+                MapCellsArray Adjacent(int x, int y)
+                {
+                    if (x >= maps.MapBlocksSize[mapIndex, 0] || y >= maps.MapBlocksSize[mapIndex, 1])
+                        return cells;
+
+                    ref IndexMap adjacent = ref maps.GetIndex(mapIndex, x, y);
+                    return adjacent.IsValid() ? adjacent.MapFile.ReadAt<MapBlock>((long)adjacent.MapAddress).Cells : cells;
                 }
 
                 return data;

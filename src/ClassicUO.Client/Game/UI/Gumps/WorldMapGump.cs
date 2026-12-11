@@ -4444,7 +4444,9 @@ public partial class WorldMapGump : ResizableGump
 
             pathfinder.StartComputedPath(pathPoints, run: true);
             _navWalkVersion = pathfinder.AutoWalkVersion;
-        }, houseMultis);
+        }, houseMultis, openDoors: ProfileManager.CurrentProfile.AutoOpenDoors &&
+            _world.Player is { IsDead: false } player &&
+            (!player.IsHidden || ProfileManager.CurrentProfile.AutoOpenDoorsIfHidden));
     }
 
     private List<WorldMapPathfinder.HouseMultiSnapshot> BuildHouseMultiSnapshot()
