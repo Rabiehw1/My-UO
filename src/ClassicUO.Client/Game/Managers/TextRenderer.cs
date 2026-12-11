@@ -62,6 +62,9 @@ namespace ClassicUO.Game.Managers
                 }
             }
 
+            // World geometry and entities take priority over overhead text.
+            bool canSelectText = isGump || (UIManager.IsMouseOverWorld && SelectedObject.Object == null);
+
             for (TextObject o = DrawPointer; o != null; o = o.DLeft)
             {
                 if (o.IsDestroyed || o.TextBox == null || o.TextBox.IsDisposed || o.Time < ClassicUO.Time.Ticks)
@@ -98,7 +101,7 @@ namespace ClassicUO.Game.Managers
                     pos.Y = anchor.Y - stack;
                 }
 
-                if (o.TextBox.PixelCheck(mouseX - pos.X - startX, mouseY - pos.Y - startY))
+                if (canSelectText && o.TextBox.PixelCheck(mouseX - pos.X - startX, mouseY - pos.Y - startY))
                 {
                     SelectedObject.Object = o;
                 }
