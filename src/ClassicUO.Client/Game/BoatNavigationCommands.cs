@@ -3,6 +3,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using ClassicUO.Assets;
 using ClassicUO.Game.Data;
 using Microsoft.Xna.Framework;
 
@@ -45,11 +46,51 @@ internal static class BoatNavigationCommands
         return -1;
     }
 
-    internal static bool TryGetClassicFacing(ushort graphic, out Direction facing)
+    // Center hull tile for each Tokuno multi, in north/east/south/west order.
+    // Pre-High Seas data uses the same multi IDs for buildings.
+    private static readonly ushort[] TokunoCenterDeck =
+    [
+        0x9193, 0x921A, 0x9085, 0x910C, // intact
+        0x946F, 0x94F6, 0x9361, 0x93E8, // first damage state
+        0x96C5, 0x963E, 0x9751, 0x97DD  // second damage state
+    ];
+
+    internal static Direction? GetBoatFacing(ushort graphic, IReadOnlyList<MultiInfo> parts)
     {
-        // The six classic hulls each have four consecutive north/east/south/west multis.
-        facing = (Direction)((graphic & 3) * 2);
-        return graphic <= 0x17;
+        var facing = (Direction)((graphic & 3) * 2);
+        if (graphic <= 0x17)
+            return facing;
+
+        int index = graphic - 0x30;
+        if ((uint)index >= TokunoCenterDeck.Length)
+            return null;
+
+        foreach (MultiInfo part in parts)
+        {
+            if (part.X == 0 && part.Y == 0 && part.ID == TokunoCenterDeck[index])
+                return facing;
+        }
+        return null;
+    }
+
+    internal static bool IsOnBoatDeck(IReadOnlyList<MultiInfo> parts, StaticTiles[] tiles, int x, int y, int z)
+    {
+        foreach (MultiInfo part in parts)
+        {
+            if (part.X != x || part.Y != y || part.ID >= tiles.Length)
+                continue;
+
+            // The root deck and hatch can be supplied as separate world items.
+            // Their entries in the hull definition still give the occupied tile.
+            ref readonly StaticTiles tile = ref tiles[part.ID];
+            if (!tile.IsSurface && !tile.IsBridge && part.ID != 0x3EAA) // unflagged stern deck
+                continue;
+
+            int top = part.Z + (tile.IsBridge ? tile.Height / 2 : tile.Height);
+            if (Math.Abs(z - top) <= 2)
+                return true;
+        }
+        return false;
     }
 
     internal static string? GetStep(Direction facing, Point delta, bool continuous = false)

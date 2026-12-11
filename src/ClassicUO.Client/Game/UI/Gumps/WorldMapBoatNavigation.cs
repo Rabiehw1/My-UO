@@ -73,21 +73,17 @@ public partial class WorldMapGump
         {
             if ((serial != null && serial != candidate.Serial)
                 || !World.Items.TryGetValue(candidate.Serial, out var item) || item.IsDestroyed || !item.IsMulti
-                || !BoatNavigationCommands.TryGetClassicFacing(item.Graphic, out var heading))
+                || candidate.NavigationBoat is not { } boat)
                 continue;
 
-            // Classic boats send ordinary multi updates. Identify the occupied
-            // deck tile so a ship alongside a dock cannot be selected from shore.
-            int dx = player.X - item.X, dy = player.Y - item.Y;
-            if (!candidate.Components.Any(part => !part.IsDestroyed && part.ItemData.IsSurface
-                && part.MultiOffsetX == dx && part.MultiOffsetY == dy
-                && Math.Abs(player.Z - item.Z - part.MultiOffsetZ - part.ItemData.Height) <= 2))
+            if (!BoatNavigationCommands.IsOnBoatDeck(boat.Parts, Client.Game.UO.FileManager.TileData.StaticData,
+                player.X - item.X, player.Y - item.Y, player.Z - item.Z))
                 continue;
 
             multi = item;
             hull = candidate;
             position = new Point(item.X, item.Y);
-            facing = heading;
+            facing = boat.Facing;
             return true;
         }
 

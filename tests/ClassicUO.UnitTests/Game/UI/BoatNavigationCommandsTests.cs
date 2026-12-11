@@ -2,6 +2,7 @@
 
 using System.Linq;
 using System.Threading;
+using ClassicUO.Assets;
 using ClassicUO.Game;
 using ClassicUO.Game.Data;
 using Microsoft.Xna.Framework;
@@ -90,13 +91,55 @@ public class BoatNavigationCommandsTests
     [InlineData(0x17, Direction.West)]
     public void ReadsTheFacingOfAClassicBoat(ushort graphic, Direction expected)
     {
-        Assert.True(BoatNavigationCommands.TryGetClassicFacing(graphic, out Direction facing));
+        Direction? facing = BoatNavigationCommands.GetBoatFacing(graphic, []);
         Assert.Equal(expected, facing);
     }
 
     [Fact]
-    public void DoesNotIdentifyAnUnrelatedMultiAsABoat()
-        => Assert.False(BoatNavigationCommands.TryGetClassicFacing(0x64, out _));
+    public void RecognizesClassicDeckPositionsOmittedFromRenderedSurfaces()
+    {
+        // Hull 0x10 (large ship, north) from the classic multi and tiledata files.
+        MultiInfo[] parts =
+        [
+            new() { ID = 0x3EAC, X = 0, Y = 0, IsVisible = false },  // deck drawn by the root item
+            new() { ID = 0x3EAE, X = 0, Y = -5, IsVisible = false }, // hatch drawn separately
+            new() { ID = 0x3EAA, X = 0, Y = 5, IsVisible = true },   // stern deck lacks Surface
+            new() { ID = 0x3EAC, X = 1, Y = 1, IsVisible = true },
+            new() { ID = 0x3EDD, X = 0, Y = -1, IsVisible = true }  // mast
+        ];
+        var tiles = new StaticTiles[0x3EDE];
+        tiles[0x3EAC] = tiles[0x3EAE] = new StaticTiles { Flags = TileFlag.Surface, Height = 3 };
+        tiles[0x3EAA].Height = 3;
+
+        Assert.True(BoatNavigationCommands.IsOnBoatDeck(parts, tiles, 0, 0, 3));
+        Assert.True(BoatNavigationCommands.IsOnBoatDeck(parts, tiles, 0, -5, 3));
+        Assert.True(BoatNavigationCommands.IsOnBoatDeck(parts, tiles, 0, 5, 3));
+        Assert.True(BoatNavigationCommands.IsOnBoatDeck(parts, tiles, 1, 1, 3));
+        Assert.False(BoatNavigationCommands.IsOnBoatDeck(parts, tiles, 0, -1, 3));
+        Assert.False(BoatNavigationCommands.IsOnBoatDeck(parts, tiles, 1, -5, 3));
+        Assert.False(BoatNavigationCommands.IsOnBoatDeck(parts, tiles, 0, 0, 12));
+    }
+
+    [Theory]
+    [InlineData(0x30, 0x9193, Direction.North)]
+    [InlineData(0x31, 0x921A, Direction.East)]
+    [InlineData(0x36, 0x9361, Direction.South)]
+    [InlineData(0x3B, 0x97DD, Direction.West)]
+    public void IdentifiesTokunoByItsCenterHullTile(ushort multi, ushort art, Direction expected)
+    {
+        MultiInfo[] parts = [new() { ID = art }];
+        Assert.Equal(expected, BoatNavigationCommands.GetBoatFacing(multi, parts));
+
+        parts[0].X = 1;
+        Assert.Null(BoatNavigationCommands.GetBoatFacing(multi, parts));
+    }
+
+    [Theory]
+    [InlineData(0x30, 0x0500)] // a building in older client data
+    [InlineData(0x30, 0x921A)] // wrong facing
+    [InlineData(0x64, 0x9193)] // unrelated multi
+    public void RejectsMismatchedMultiAndHullArt(ushort multi, ushort art)
+        => Assert.Null(BoatNavigationCommands.GetBoatFacing(multi, [new() { ID = art }]));
 
     [Theory]
     [InlineData("  One LEFT ", true)]

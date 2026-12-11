@@ -320,6 +320,8 @@ namespace ClassicUO.Game.GameObjects
 
             bool movable = false;
             System.Collections.Generic.List<MultiInfo> multis = Client.Game.UO.FileManager.Multis.GetMultis(Graphic);
+            house.NavigationBoat = BoatNavigationCommands.GetBoatFacing(Graphic, multis) is Direction facing
+                ? (facing, multis) : null;
 
             for (int i = 0; i < multis.Count; ++i)
             {

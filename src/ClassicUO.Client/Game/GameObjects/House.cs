@@ -2,7 +2,9 @@
 
 using System;
 using System.Collections.Generic;
+using ClassicUO.Assets;
 using ClassicUO.Configuration;
+using ClassicUO.Game.Data;
 using ClassicUO.Game.Managers;
 using Microsoft.Xna.Framework;
 
@@ -24,6 +26,9 @@ namespace ClassicUO.Game.GameObjects
 
         public uint Serial { get; }
         public List<Multi> Components { get; } = new List<Multi>();
+
+        // Includes root and separately drawn deck pieces omitted from Components.
+        internal (Direction Facing, IReadOnlyList<MultiInfo> Parts)? NavigationBoat { get; set; }
 
         public Rectangle Bounds;
 
@@ -197,6 +202,9 @@ namespace ClassicUO.Game.GameObjects
 
         public void ClearComponents(bool removeCustomOnly = false)
         {
+            if (!removeCustomOnly)
+                NavigationBoat = null;
+
             Item item = _world.Items.Get(Serial);
 
             if (item != null && !item.IsDestroyed)
