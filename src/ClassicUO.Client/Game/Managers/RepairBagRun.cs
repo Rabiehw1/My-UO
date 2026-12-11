@@ -45,6 +45,9 @@ internal sealed class RepairBagRun(World world)
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly Queue<Order> _queue = new();
+    private readonly List<Order> _partiallyRepaired = new();
+    private bool _secondPass;
+    private int _durabilityBeforeRepair;
     private readonly Dictionary<Method, uint> _selectedTools = new();
     private Order _order;
     private Step _step;
@@ -227,6 +230,8 @@ internal sealed class RepairBagRun(World world)
 
         _root = root;
         _queue.Clear();
+        _partiallyRepaired.Clear();
+        _secondPass = false;
         foreach (Order order in orders)
             _queue.Enqueue(order);
         _total = _queue.Count;
@@ -276,7 +281,11 @@ internal sealed class RepairBagRun(World world)
         {
             case Step.Next:
                 if (_queue.Count == 0)
-                    Finish(null);
+                {
+                    StartSecondPass(pack);
+                    if (_queue.Count == 0)
+                        Finish(null);
+                }
                 else if (CanUseOrMove() && !TrainerSkillUser.CursorBusy(world))
                     BeginNext(pack, now);
                 else if (now >= _deadline)
@@ -313,13 +322,22 @@ internal sealed class RepairBagRun(World world)
                     ReturnItem(_step == Step.GearTarget ? "Gear target did not open." : "Material target did not open.", now);
                 break;
             case Step.Result:
-                if (item?.Container == pack.Serial && WorldDurability(item) is { Max: > 0 } durability && durability.Current >= durability.Max)
+                DurabilityInfo? result = item?.Container == pack.Serial ? WorldDurability(item) : null;
+                if (result is { Max: > 0 } durability && durability.Current >= durability.Max)
                 {
                     _repaired++;
                     ReturnItem(null, now);
                 }
+                else if (_order.Method == Method.MendingOil && result is { Max: > 0 } improved && improved.Current > _durabilityBeforeRepair)
+                {
+                    if (!_secondPass)
+                        _partiallyRepaired.Add(_order);
+                    ReturnItem(null, now);
+                }
                 else if (now >= _deadline)
-                    ReturnItem("The shard did not confirm full durability.", now);
+                    ReturnItem(_order.Method == Method.MendingOil
+                        ? "The shard did not confirm a durability increase."
+                        : "The shard did not confirm full durability.", now);
                 else if (now >= _nextPropertyRequest)
                 {
                     SharedStore.AddMegaCliLocRequest(_order.Serial);
@@ -343,6 +361,30 @@ internal sealed class RepairBagRun(World world)
         }
     }
 
+    private void StartSecondPass(Item pack)
+    {
+        if (_secondPass || _partiallyRepaired.Count == 0)
+            return;
+
+        _secondPass = true;
+        foreach (Order order in _partiallyRepaired)
+        {
+            if (world.Items.Get(order.Serial) is not { IsDestroyed: false } item ||
+                item.Container != order.Container || !IsInside(world, item, _root) ||
+                !IsInside(world, item, pack.Serial) || WorldDurability(item) is not { Max: > 0 } durability)
+                continue;
+
+            if (durability.Current < durability.Max)
+                _queue.Enqueue(order);
+            else
+                _repaired++;
+        }
+
+        _partiallyRepaired.Clear();
+        if (_queue.Count > 0)
+            Status = $"Second pass: repairing {_queue.Count} item(s)…";
+    }
+
     private void BeginNext(Item pack, long now)
     {
         _order = _queue.Dequeue();
@@ -364,6 +406,7 @@ internal sealed class RepairBagRun(World world)
         world.OPL.TryGetNameAndData(item.Serial, out string displayName, out _);
         Method craft = Classify(item.ItemData.Name, item.OriginalGraphic, displayName ?? item.OPLName ?? item.Name);
         _order = _order with { Method = PreferredMethod(craft, HasMendingOil) };
+        _durabilityBeforeRepair = durability.Current;
 
         if (FindMissingSupply(_order.Method) is { } missing)
         {
@@ -377,7 +420,9 @@ internal sealed class RepairBagRun(World world)
             return;
         }
 
-        Status = $"Repairing item {_total - _queue.Count} of {_total}…";
+        Status = _secondPass
+            ? $"Second pass: {_queue.Count + 1} item(s) left…"
+            : $"Repairing item {_total - _queue.Count} of {_total}…";
         GameActions.DropItem(item.Serial, 0xFFFF, 0xFFFF, 0, pack.Serial);
         WaitFor(Step.InBackpack, now);
     }
@@ -431,6 +476,9 @@ internal sealed class RepairBagRun(World world)
             WaitFor(Step.MaterialTarget, now);
         else
         {
+            if (_order.Method == Method.MendingOil && WorldDurability(item) is { Max: > 0 } durability)
+                _durabilityBeforeRepair = durability.Current;
+
             WaitFor(Step.Result, now);
             _nextPropertyRequest = now;
         }
@@ -499,7 +547,7 @@ internal sealed class RepairBagRun(World world)
     private void Finish(string? reason)
     {
         Stop();
-        Status = $"Repaired {_repaired} of {_total}.";
+        Status = $"Fully repaired {_repaired} of {_total}.";
         if (_itemFailures.Count > 0)
             Status += $" Failed or skipped: {_itemFailures.Count}.";
         if (_unconfirmedReturns > 0)
