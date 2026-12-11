@@ -953,7 +953,14 @@ namespace ClassicUO.Game.Scenes
                 return false;
             }
 
-            BaseGameObject obj = SelectedObject.Object;
+            BaseGameObject obj = SelectedObject.Object switch
+            {
+                TextObject { Owner: Item { IsCorpse: true } corpse } => corpse,
+                Entity or TextObject => SelectedObject.Object,
+                _ when _world.WorldTextManager.HoveredCorpseText is
+                    { IsDestroyed: false, Owner: Item hoveredCorpse } text && text.Time >= Time.Ticks => hoveredCorpse,
+                _ => null
+            };
 
             switch (obj)
             {

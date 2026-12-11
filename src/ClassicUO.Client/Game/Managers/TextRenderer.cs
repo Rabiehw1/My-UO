@@ -21,6 +21,7 @@ namespace ClassicUO.Game.Managers
 
         protected TextObject FirstNode;
         protected TextObject DrawPointer;
+        internal TextObject HoveredCorpseText { get; private set; }
 
         public override void Destroy()
         {
@@ -63,7 +64,10 @@ namespace ClassicUO.Game.Managers
             }
 
             // World geometry and entities take priority over overhead text.
-            bool canSelectText = isGump || (UIManager.IsMouseOverWorld && SelectedObject.Object == null);
+            bool mouseOverWorld = !isGump && UIManager.IsMouseOverWorld;
+            bool canSelectText = isGump || (mouseOverWorld && SelectedObject.Object == null);
+            bool canUseCorpseTextFallback = mouseOverWorld && SelectedObject.Object is not Entity;
+            HoveredCorpseText = null;
 
             for (TextObject o = DrawPointer; o != null; o = o.DLeft)
             {
@@ -101,9 +105,15 @@ namespace ClassicUO.Game.Managers
                     pos.Y = anchor.Y - stack;
                 }
 
-                if (canSelectText && o.TextBox.PixelCheck(mouseX - pos.X - startX, mouseY - pos.Y - startY))
+                // Keep the hit for double-clicking a corpse name over scenery without replacing the world selection.
+                bool isCorpseFallback = canUseCorpseTextFallback && o.Owner is Item { IsCorpse: true, IsDestroyed: false };
+                if ((canSelectText || isCorpseFallback) && o.TextBox.PixelCheck(mouseX - pos.X - startX, mouseY - pos.Y - startY))
                 {
-                    SelectedObject.Object = o;
+                    if (canSelectText)
+                        SelectedObject.Object = o;
+
+                    if (isCorpseFallback)
+                        HoveredCorpseText = o;
                 }
                 bool highlight = false;
                 if (!isGump)
