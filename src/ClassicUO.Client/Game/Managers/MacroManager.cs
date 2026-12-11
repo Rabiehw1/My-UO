@@ -3038,6 +3038,8 @@ namespace ClassicUO.Game.Managers
         private const string MAGE_CRAFT_GRAPHIC_KEY = "mage-craft";
         internal const int REPAIR_BAG_GRAPHIC = MAGE_CRAFT_GRAPHIC + 1;
         private const string REPAIR_BAG_GRAPHIC_KEY = "repair-bag";
+        internal const int UNDRESS_GRAPHIC = REPAIR_BAG_GRAPHIC + 1;
+        private const string UNDRESS_GRAPHIC_KEY = "undress";
         private const string MAIN_DRESS_GRAPHIC_KEY = "main-dress";
 
         /// <summary>
@@ -3096,6 +3098,7 @@ namespace ClassicUO.Game.Managers
             GET_DRESSED_GRAPHIC => GET_DRESSED_GRAPHIC_KEY,
             MAGE_CRAFT_GRAPHIC => MAGE_CRAFT_GRAPHIC_KEY,
             REPAIR_BAG_GRAPHIC => REPAIR_BAG_GRAPHIC_KEY,
+            UNDRESS_GRAPHIC => UNDRESS_GRAPHIC_KEY,
             _ => graphic?.ToString() ?? string.Empty
         };
 
@@ -3112,6 +3115,9 @@ namespace ClassicUO.Game.Managers
 
             if (value == REPAIR_BAG_GRAPHIC_KEY)
                 return REPAIR_BAG_GRAPHIC;
+
+            if (value == UNDRESS_GRAPHIC_KEY)
+                return UNDRESS_GRAPHIC;
 
             return ushort.TryParse(value, out ushort graphic) ? graphic : null;
         }
