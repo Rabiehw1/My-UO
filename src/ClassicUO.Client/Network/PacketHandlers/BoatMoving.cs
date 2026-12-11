@@ -61,7 +61,7 @@ internal static class BoatMoving
             if (cSerial == world.Player)
             {
                 if (world.Player.IsDrivingBoat)
-                    world.BoatMovingManager.ObserveHelmedBoat(serial, x, y);
+                    world.BoatMovingManager.ObserveHelmedBoat(serial, x, y, facingDirection);
 
                 world.RangeSize.X = cx;
                 world.RangeSize.Y = cy;

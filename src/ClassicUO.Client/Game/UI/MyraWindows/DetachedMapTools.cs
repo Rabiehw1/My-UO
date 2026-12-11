@@ -51,6 +51,7 @@ internal sealed partial class DetachedMapMarkers
 
         _content.Widgets.Add(Label("Map X, Y or sextant coordinates"));
         var player = _map.MapWorld.Player;
+        bool aboard = player.IsDrivingBoat || _map.IsAboardNavigableBoat;
         var location = new MyraInputBox { HintText = "Coordinates", Text = $"{player.X}, {player.Y}" };
         _content.Widgets.Add(location);
         void Navigate(bool walk, bool sail = false)
@@ -62,12 +63,12 @@ internal sealed partial class DetachedMapMarkers
             }
             if (sail && !_window.TrySailTo(tile))
             {
-                status.Text = TazLang.Get(player.IsDrivingBoat ? "detached_map_boat_unknown" : "detached_map_helm_required");
+                status.Text = TazLang.Get("detached_map_boat_unknown");
                 return;
             }
             if (walk && !_window.TryWalkTo(tile))
             {
-                status.Text = player.IsDrivingBoat && _window.SelectedFacet == _map.MapWorld.MapIndex
+                status.Text = aboard && _window.SelectedFacet == _map.MapWorld.MapIndex
                     ? TazLang.Get("detached_map_boat_unknown") : "Pathfinding is available on your character’s facet.";
                 return;
             }
@@ -80,13 +81,13 @@ internal sealed partial class DetachedMapMarkers
         var walkTo = DesktopAssistantTheme.ActionButton("Walk to", () => Navigate(true), primary: true);
         var sailTo = DesktopAssistantTheme.ActionButton(TazLang.Get("detached_map_sail_to"), () => Navigate(false, sail: true), primary: true);
         sailTo.Enabled = _window.SelectedFacet == _map.MapWorld.MapIndex;
-        walkTo.Enabled = sailTo.Enabled && !player.IsDrivingBoat;
+        walkTo.Enabled = sailTo.Enabled && !aboard;
         location.TextChangedByUser += (_, _) =>
         {
             bool valid = _map.TryParseDesktopLocation(location.Text, _window.SelectedFacet, out _);
             go.Enabled = valid;
             sailTo.Enabled = valid && _window.SelectedFacet == _map.MapWorld.MapIndex;
-            walkTo.Enabled = sailTo.Enabled && !player.IsDrivingBoat;
+            walkTo.Enabled = sailTo.Enabled && !aboard;
             status.Text = valid ? "" : TazLang.Get("detached_map_invalid_coordinates");
         };
         location.KeyDown += (_, args) =>

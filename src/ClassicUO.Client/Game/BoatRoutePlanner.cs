@@ -12,50 +12,17 @@ namespace ClassicUO.Game;
 
 internal static class BoatRoutePlanner
 {
-    private static readonly Point[] Steps = [new(0, -1), new(1, 0), new(0, 1), new(-1, 0)];
+    private static readonly Point[] Steps =
+    [
+        new(0, -1), new(1, -1), new(1, 0), new(1, 1),
+        new(0, 1), new(-1, 1), new(-1, 0), new(-1, -1)
+    ];
 
     internal static List<Point>? Find(MapLoader maps, TileDataLoader tiles, int facet, Point start, Point goal,
         Point[] footprint, CancellationToken cancellation)
     {
         var blocks = new Dictionary<Point, ulong>();
-        var open = new PriorityQueue<(Point Tile, int Cost), int>();
-        var routes = new Dictionary<Point, (Point Previous, int Cost)> { [start] = (start, 0) };
-        if (!CanSail(goal))
-            return null;
-
-        open.Enqueue((start, 0), Priority(start, 0));
-        int expanded = 0;
-        long deadline = Environment.TickCount64 + 5000;
-        while (open.TryDequeue(out var node, out _) && ++expanded <= 250_000
-            && Environment.TickCount64 < deadline && !cancellation.IsCancellationRequested)
-        {
-            if (node.Cost != routes[node.Tile].Cost)
-                continue;
-            if (node.Tile == goal)
-            {
-                var path = new List<Point>();
-                for (Point tile = goal; tile != start; tile = routes[tile].Previous)
-                    path.Add(tile);
-                path.Reverse();
-                return path;
-            }
-
-            int cost = node.Cost + 1;
-            foreach (Point step in Steps)
-            {
-                Point next = node.Tile + step;
-                if ((routes.TryGetValue(next, out var existing) && existing.Cost <= cost) || !CanSail(next))
-                    continue;
-                routes[next] = (node.Tile, cost);
-                open.Enqueue((next, cost), Priority(next, cost));
-            }
-        }
-        return null;
-
-        // Bias toward the destination so long stretches of open water do not exhaust
-        // the node budget exploring every equally short route.
-        int Priority(Point point, int cost) =>
-            cost * 4 + (Math.Abs(goal.X - point.X) + Math.Abs(goal.Y - point.Y)) * 5;
+        return FindRoute(start, goal, CanSail, cancellation);
 
         bool CanSail(Point anchor)
         {
@@ -74,6 +41,62 @@ internal static class BoatRoutePlanner
             }
             return true;
         }
+    }
+
+    internal static List<Point>? FindRoute(Point start, Point goal, Func<Point, bool> canSail,
+        CancellationToken cancellation)
+    {
+        var open = new PriorityQueue<(Point Tile, int Cost, int Turns), (int Estimate, int Turns)>();
+        var routes = new Dictionary<Point, (Point Previous, int Cost, int Turns)> { [start] = (start, 0, 0) };
+        if (!canSail(goal))
+            return null;
+
+        open.Enqueue((start, 0, 0), (Priority(start, 0), 0));
+        int expanded = 0;
+        long deadline = Environment.TickCount64 + 5000;
+        while (open.TryDequeue(out var node, out _) && ++expanded <= 250_000
+            && Environment.TickCount64 < deadline && !cancellation.IsCancellationRequested)
+        {
+            var current = routes[node.Tile];
+            if (node.Cost != current.Cost || node.Turns != current.Turns)
+                continue;
+            if (node.Tile == goal)
+            {
+                var path = new List<Point>();
+                for (Point tile = goal; tile != start; tile = routes[tile].Previous)
+                    path.Add(tile);
+                path.Reverse();
+                return path;
+            }
+
+            int cost = node.Cost + 1;
+            bool nearDestination = BoatNavigationCommands.InPrecisionRange(node.Tile, goal);
+            foreach (Point step in Steps)
+            {
+                Point next = node.Tile + step;
+                int turns = node.Turns + (node.Cost != 0 && node.Tile - current.Previous != step ? 1 : 0);
+                if (routes.TryGetValue(next, out var existing)
+                    && (existing.Cost < cost || existing.Cost == cost && existing.Turns <= turns))
+                    continue;
+
+                // Reserve diagonal moves for cruising. Checking both flanks
+                // also makes either cardinal step safe if a leg must brake.
+                if (step.X != 0 && step.Y != 0
+                    && (nearDestination || BoatNavigationCommands.InPrecisionRange(next, goal)
+                        || !canSail(new Point(next.X, node.Tile.Y)) || !canSail(new Point(node.Tile.X, next.Y))))
+                    continue;
+                if (!canSail(next))
+                    continue;
+
+                routes[next] = (node.Tile, cost, turns);
+                open.Enqueue((next, cost, turns), (Priority(next, cost), turns));
+            }
+        }
+        return null;
+
+        // Bias toward the destination and favor fewer turns at equal priority.
+        int Priority(Point tile, int cost) =>
+            cost * 4 + Math.Max(Math.Abs(goal.X - tile.X), Math.Abs(goal.Y - tile.Y)) * 5;
     }
 
     private static ulong ReadWaterBlock(MapLoader maps, TileDataLoader tiles, int facet, Point block)

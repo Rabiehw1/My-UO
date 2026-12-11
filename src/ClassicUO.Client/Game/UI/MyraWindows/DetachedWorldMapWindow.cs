@@ -100,7 +100,7 @@ internal sealed class DetachedWorldMapWindow
         if (SelectedFacet != facet)
             return false;
 
-        if (_map.MapWorld.Player.IsDrivingBoat)
+        if (_map.MapWorld.Player.IsDrivingBoat || _map.IsAboardNavigableBoat)
             return TrySailTo(tile);
 
         Follow(null);

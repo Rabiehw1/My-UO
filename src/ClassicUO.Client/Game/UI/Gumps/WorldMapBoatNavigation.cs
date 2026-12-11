@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using ClassicUO.Configuration;
+using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Data;
 using Microsoft.Xna.Framework;
 
@@ -20,27 +20,77 @@ public partial class WorldMapGump
     private int _boatManualVersion;
     private uint _boatSerial;
     private Point _boatPosition;
-    private Direction? _boatDirection;
+    private Direction _boatFacing;
+    private enum BoatMotion { Stopped, SingleStep, Cruising, Braking }
+
+    private BoatMotion _boatMotion;
+    private int _boatCruiseEnd;
+    private int _boatBrakeAt;
     private long _boatLastProgress;
+    private long _boatLastCommand;
+
+    internal bool IsAboardNavigableBoat => TryGetNavigationBoat(null, out _, out _, out _, out _);
+
+    private bool TryGetNavigationBoat(uint? serial, out Item multi, out House hull, out Point position, out Direction facing)
+    {
+        multi = null!;
+        hull = null!;
+        position = default;
+        facing = default;
+        if (World.Player is not { IsDead: false } player)
+            return false;
+
+        if (player.IsDrivingBoat && World.BoatMovingManager.HelmedBoat is { } helmed
+            && (serial == null || serial == helmed.Serial) && helmed.Facet == World.MapIndex
+            && helmed.Helm == player.Mount.Serial && World.Items.TryGetValue(helmed.Serial, out var current)
+            && !current.IsDestroyed && World.HouseManager.TryGetHouse(helmed.Serial, out var currentHull))
+        {
+            multi = current;
+            hull = currentHull;
+            position = helmed.Position;
+            facing = helmed.Facing;
+            return true;
+        }
+
+        foreach (House candidate in World.HouseManager.Houses)
+        {
+            if ((serial != null && serial != candidate.Serial)
+                || !World.Items.TryGetValue(candidate.Serial, out var item) || item.IsDestroyed || !item.IsMulti
+                || !BoatNavigationCommands.TryGetClassicFacing(item.Graphic, out var heading))
+                continue;
+
+            // Classic boats send ordinary multi updates. Identify the occupied
+            // deck tile so a ship alongside a dock cannot be selected from shore.
+            int dx = player.X - item.X, dy = player.Y - item.Y;
+            if (!candidate.Components.Any(part => !part.IsDestroyed && part.ItemData.IsSurface
+                && part.MultiOffsetX == dx && part.MultiOffsetY == dy
+                && Math.Abs(player.Z - item.Z - part.MultiOffsetZ - part.ItemData.Height) <= 2))
+                continue;
+
+            multi = item;
+            hull = candidate;
+            position = new Point(item.X, item.Y);
+            facing = heading;
+            return true;
+        }
+
+        return false;
+    }
 
     internal bool TrySailFromDesktop(int facet, Point goal)
     {
-        if (World.Player is not { IsDrivingBoat: true, IsDead: false }
-            || facet != World.MapIndex || !IsDesktopTileValid(facet, goal))
+        if (facet != World.MapIndex || !IsDesktopTileValid(facet, goal))
             return false;
 
-        StopDesktopNavigation();
-        var movement = World.BoatMovingManager;
-        if (movement.HelmedBoat is not { } boat || boat.Facet != facet || boat.Helm != World.Player.Mount.Serial
-            || !World.Items.TryGetValue(boat.Serial, out var multi) || multi.IsDestroyed
-            || !World.HouseManager.TryGetHouse(boat.Serial, out var hull))
+        if (!TryGetNavigationBoat(null, out var multi, out var hull, out Point position, out Direction facing))
         {
+            StopDesktopNavigation();
             FinishNavigation(MapRouteStatus.BoatUnknown);
             return false;
         }
 
-        // The direction commands translate the boat. Check its current hull
-        // instead of requiring clearance for hypothetical rotations at every tile.
+        StopDesktopNavigation();
+        // The sailing commands translate the hull without turning it.
         Point[] footprint = hull.Components.Where(part => !part.IsDestroyed)
             .Select(part => new Point(part.MultiOffsetX, part.MultiOffsetY)).Distinct().ToArray();
         if (footprint.Length == 0)
@@ -50,17 +100,19 @@ public partial class WorldMapGump
         }
 
         World.Player.Pathfinder.StopAutoWalk();
-        movement.SendNavigationMove(Direction.North, 0);
-        _boatSerial = boat.Serial;
-        _boatPosition = boat.Position;
-        _boatManualVersion = movement.ManualMoveVersion;
+        GameActions.Say("stop", isBoatNavigation: true);
+        _boatSerial = multi.Serial;
+        _boatPosition = position;
+        _boatFacing = facing;
+        _boatLastCommand = Environment.TickCount64;
+        _boatManualVersion = World.BoatMovingManager.ManualMoveVersion;
         _navigationFacet = facet;
         _navDest = goal;
         _navigationStatus = MapRouteStatus.Planning;
         _boatSearch = new CancellationTokenSource();
         var cancellation = _boatSearch.Token;
         var files = Client.Game.UO.FileManager;
-        _boatPlan = Task.Run(() => BoatRoutePlanner.Find(files.Maps, files.TileData, facet, boat.Position,
+        _boatPlan = Task.Run(() => BoatRoutePlanner.Find(files.Maps, files.TileData, facet, position,
             goal, footprint, cancellation), cancellation);
         return true;
     }
@@ -70,12 +122,25 @@ public partial class WorldMapGump
         if (_boatPlan == null && _boatRoute == null)
             return;
 
-        var movement = World.BoatMovingManager;
-        bool manual = movement.ManualMoveVersion != _boatManualVersion;
-        if (manual || World.MapIndex != _navigationFacet || World.Player is not { IsDrivingBoat: true, IsDead: false }
-            || movement.HelmedBoat is not { } boat || boat.Serial != _boatSerial || boat.Helm != World.Player.Mount.Serial)
+        long now = Environment.TickCount64;
+        bool manual = World.BoatMovingManager.ManualMoveVersion != _boatManualVersion;
+        if (manual || World.MapIndex != _navigationFacet || World.Player is not { IsDead: false })
         {
             StopBoatNavigation(MapRouteStatus.Idle, sendStop: !manual);
+            return;
+        }
+
+        if (!TryGetNavigationBoat(_boatSerial, out _, out _, out Point position, out Direction facing))
+        {
+            // A classic boat and its passengers can arrive in different packets.
+            if (_boatMotion == BoatMotion.Stopped || now - _boatLastProgress >= 4000)
+                StopBoatNavigation(MapRouteStatus.Idle, sendStop: false);
+            return;
+        }
+
+        if (facing != _boatFacing)
+        {
+            StopBoatNavigation(MapRouteStatus.Idle);
             return;
         }
 
@@ -91,7 +156,7 @@ public partial class WorldMapGump
                 StopBoatNavigation(MapRouteStatus.NoBoatRoute);
                 return;
             }
-            if (boat.Position != _boatPosition)
+            if (position != _boatPosition)
             {
                 StopBoatNavigation(MapRouteStatus.BoatBlocked);
                 return;
@@ -99,30 +164,52 @@ public partial class WorldMapGump
             _boatRoute = plan.Result;
             _navPath = [_boatPosition, .. _boatRoute];
             _navigationStatus = MapRouteStatus.Sailing;
-            _boatLastProgress = Environment.TickCount64;
         }
 
         if (_boatRoute == null)
             return;
 
-        if (boat.Position != _boatPosition)
+        if (position != _boatPosition)
         {
-            // A frame can contain several movement packets. Accept skipped tiles only
-            // along the current straight leg, never around a turn.
-            Point heading = _boatStep < _boatRoute.Count ? _boatRoute[_boatStep] - _boatPosition : Point.Zero;
-            Point cursor = _boatPosition;
-            while (cursor != boat.Position && _boatStep < _boatRoute.Count
-                && _boatRoute[_boatStep] - cursor == heading)
+            int end = _boatMotion switch
             {
-                cursor = _boatRoute[_boatStep++];
-            }
-            if (cursor != boat.Position)
+                BoatMotion.Cruising or BoatMotion.Braking => _boatCruiseEnd,
+                BoatMotion.SingleStep => _boatStep + 1,
+                _ => _boatStep
+            };
+            int next = BoatNavigationCommands.FindProgress(_boatRoute, _boatStep, end, position);
+            if (next < 0)
             {
                 StopBoatNavigation(MapRouteStatus.BoatBlocked);
                 return;
             }
-            _boatPosition = boat.Position;
-            _boatLastProgress = Environment.TickCount64;
+
+            _boatStep = next;
+            _boatPosition = position;
+            _boatLastProgress = now;
+            if (_boatMotion == BoatMotion.SingleStep)
+                _boatMotion = BoatMotion.Stopped;
+        }
+
+        if (_boatMotion == BoatMotion.Cruising)
+        {
+            if (now - _boatLastProgress >= 4000)
+                StopBoatNavigation(MapRouteStatus.BoatBlocked);
+            else if (_boatBrakeAt - _boatStep <= BoatNavigationCommands.BrakingTiles)
+            {
+                GameActions.Say("stop", isBoatNavigation: true);
+                _boatMotion = BoatMotion.Braking;
+                _boatLastCommand = now;
+            }
+            return;
+        }
+
+        if (_boatMotion == BoatMotion.Braking)
+        {
+            // Let the server apply the stop and deliver movement already in flight.
+            if (now - Math.Max(_boatLastCommand, _boatLastProgress) < 1000)
+                return;
+            _boatMotion = BoatMotion.Stopped;
         }
 
         if (_boatStep == _boatRoute.Count)
@@ -131,39 +218,53 @@ public partial class WorldMapGump
             return;
         }
 
-        if (Environment.TickCount64 - _boatLastProgress > 4000)
+        if (_boatMotion == BoatMotion.SingleStep)
+        {
+            if (now - _boatLastProgress >= 4000)
+                StopBoatNavigation(MapRouteStatus.BoatBlocked);
+            return;
+        }
+
+        if (now - _boatLastCommand < 500)
+            return;
+
+        Point delta = _boatRoute[_boatStep] - position;
+        (_boatCruiseEnd, _boatBrakeAt) = BoatNavigationCommands.GetCruiseLeg(_boatRoute, _boatStep, position, _boatRoute[^1]);
+        bool cruise = _boatBrakeAt - _boatStep > BoatNavigationCommands.BrakingTiles;
+        if (!cruise && Math.Abs(delta.X) == 1 && Math.Abs(delta.Y) == 1)
+        {
+            // The planner checked both flanks of this diagonal. Split it at
+            // a corner rather than relying on shard-specific one-tile diagonals.
+            delta = new Point(delta.X, 0);
+            _boatRoute.Insert(_boatStep, position + delta);
+        }
+
+        string? command = BoatNavigationCommands.GetStep(facing, delta, cruise);
+        if (command == null)
         {
             StopBoatNavigation(MapRouteStatus.BoatBlocked);
             return;
         }
 
-        Point delta = _boatRoute[_boatStep] - boat.Position;
-        Direction direction = delta.X switch
-        {
-            > 0 => Direction.East,
-            < 0 => Direction.West,
-            _ => delta.Y > 0 ? Direction.South : Direction.North
-        };
-        if (_boatDirection == direction)
-            return;
-        _boatDirection = direction;
-        movement.SendNavigationMove(direction, 1);
+        GameActions.Say(command, isBoatNavigation: true);
+        _boatMotion = cruise ? BoatMotion.Cruising : BoatMotion.SingleStep;
+        _boatLastProgress = _boatLastCommand = now;
     }
 
     private void StopBoatNavigation(MapRouteStatus status, bool sendStop = true)
     {
-        if (_boatDirection.HasValue && sendStop && World.InGame && World.Player is { IsDrivingBoat: true }
+        if (_boatMotion is (BoatMotion.Cruising or BoatMotion.SingleStep) && sendStop
+            && World.InGame && World.MapIndex == _navigationFacet
             && World.BoatMovingManager.ManualMoveVersion == _boatManualVersion
-            && World.BoatMovingManager.HelmedBoat is { } boat && boat.Helm == World.Player.Mount.Serial
-            && boat.Serial == _boatSerial && boat.Facet == World.MapIndex)
-            World.BoatMovingManager.SendNavigationMove(_boatDirection.Value, 0);
+            && TryGetNavigationBoat(_boatSerial, out _, out _, out _, out _))
+            GameActions.Say("stop", isBoatNavigation: true);
 
         _boatSearch?.Cancel();
         _boatSearch?.Dispose();
         _boatSearch = null;
         _boatPlan = null;
         _boatRoute = null;
-        _boatDirection = null;
+        _boatMotion = BoatMotion.Stopped;
         _boatStep = 0;
         FinishNavigation(status);
     }

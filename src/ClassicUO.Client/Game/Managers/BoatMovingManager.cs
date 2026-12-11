@@ -45,20 +45,17 @@ namespace ClassicUO.Game.Managers
             }
         }
 
-        internal (uint Serial, int Facet, uint Helm, Point Position)? HelmedBoat { get; private set; }
+        internal (uint Serial, int Facet, uint Helm, Point Position, Direction Facing)? HelmedBoat { get; private set; }
         internal int ManualMoveVersion { get; private set; }
 
-        internal void ObserveHelmedBoat(uint serial, int x, int y) =>
-            HelmedBoat = (serial, _world.MapIndex, _world.Player.Mount.Serial, new Point(x, y));
+        internal void ObserveHelmedBoat(uint serial, int x, int y, Direction facing) =>
+            HelmedBoat = (serial, _world.MapIndex, _world.Player.Mount.Serial, new Point(x, y), facing);
+
+        internal void MarkManualMove() => ManualMoveVersion++;
 
         public void MoveRequest(Direction direction, byte speed)
         {
-            ManualMoveVersion++;
-            SendNavigationMove(direction, speed);
-        }
-
-        internal void SendNavigationMove(Direction direction, byte speed)
-        {
+            MarkManualMove();
             AsyncNetClient.Socket.Send_MultiBoatMoveRequest(_world.Player, direction, speed);
             _timePacket = Time.Ticks;
         }

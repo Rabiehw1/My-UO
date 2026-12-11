@@ -769,13 +769,18 @@ internal static class GameActions
         }
     }
 
-    internal static void Say(string message, ushort hue = 0xFFFF, MessageType type = MessageType.Regular, byte font = 3)
+    internal static void Say(string message, ushort hue = 0xFFFF, MessageType type = MessageType.Regular, byte font = 3,
+        bool isBoatNavigation = false)
     {
+        if (!isBoatNavigation && type == MessageType.Regular && BoatNavigationCommands.IsManualCommand(message))
+            Client.Game?.UO?.World?.BoatMovingManager.MarkManualMove();
+
             // Record action for script recording (only for regular speech)
             switch (type)
             {
                 case MessageType.Regular:
-                    ScriptRecorder.Instance.RecordSay(message);
+                    if (!isBoatNavigation)
+                        ScriptRecorder.Instance.RecordSay(message);
                     break;
                 case MessageType.Emote:
                     ScriptRecorder.Instance.RecordEmoteMsg(message);
