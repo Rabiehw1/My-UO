@@ -4241,7 +4241,10 @@ public partial class WorldMapGump : ResizableGump
             {
                 CanvasToWorld(x, y, out int wX, out int wY);
                 int mapIndex = _world.Map.Index;
-                if (_map.Index != mapIndex || !IsDesktopTileValid(mapIndex, new Point(wX, wY)))
+                Point destination = new(wX, wY);
+                if (_map.Index != mapIndex || !IsDesktopTileValid(mapIndex, destination))
+                    return;
+                if (TryHandleBoatMapNavigation(mapIndex, destination))
                     return;
 
                 // The append modifier (Shift by default, rebindable) extends the active route:
@@ -4294,7 +4297,7 @@ public partial class WorldMapGump : ResizableGump
     /// </summary>
     public void BeginFreshNavTo(int mapIndex, int wX, int wY)
     {
-        if (_world.Player == null)
+        if (_world.Player == null || TryHandleBoatMapNavigation(mapIndex, new Point(wX, wY)))
             return;
 
         _navVersion++;

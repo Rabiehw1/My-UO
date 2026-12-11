@@ -31,6 +31,23 @@ public partial class WorldMapGump
 
     internal bool IsAboardNavigableBoat => TryGetNavigationBoat(null, out _, out _, out _, out _);
 
+    private bool TryHandleBoatMapNavigation(int facet, Point goal)
+    {
+        if (facet != World.MapIndex || World.Player is not { IsDead: false } player
+            || (!player.IsDrivingBoat && !IsAboardNavigableBoat))
+            return false;
+
+        if (!TrySailFromDesktop(facet, goal))
+            GameActions.Print(World, Configuration.TazLang.Get("detached_map_boat_unknown"));
+        return true;
+    }
+
+    private static void SayBoatNavigationCommand(string command)
+    {
+        Utility.Logging.Log.Trace($"World map boat command: {command}");
+        GameActions.Say(command, isBoatNavigation: true);
+    }
+
     private bool TryGetNavigationBoat(uint? serial, out Item multi, out House hull, out Point position, out Direction facing)
     {
         multi = null!;
@@ -100,7 +117,7 @@ public partial class WorldMapGump
         }
 
         World.Player.Pathfinder.StopAutoWalk();
-        GameActions.Say("stop", isBoatNavigation: true);
+        SayBoatNavigationCommand("stop");
         _boatSerial = multi.Serial;
         _boatPosition = position;
         _boatFacing = facing;
@@ -197,7 +214,7 @@ public partial class WorldMapGump
                 StopBoatNavigation(MapRouteStatus.BoatBlocked);
             else if (_boatBrakeAt - _boatStep <= BoatNavigationCommands.BrakingTiles)
             {
-                GameActions.Say("stop", isBoatNavigation: true);
+                SayBoatNavigationCommand("stop");
                 _boatMotion = BoatMotion.Braking;
                 _boatLastCommand = now;
             }
@@ -246,7 +263,7 @@ public partial class WorldMapGump
             return;
         }
 
-        GameActions.Say(command, isBoatNavigation: true);
+        SayBoatNavigationCommand(command);
         _boatMotion = cruise ? BoatMotion.Cruising : BoatMotion.SingleStep;
         _boatLastProgress = _boatLastCommand = now;
     }
@@ -257,7 +274,7 @@ public partial class WorldMapGump
             && World.InGame && World.MapIndex == _navigationFacet
             && World.BoatMovingManager.ManualMoveVersion == _boatManualVersion
             && TryGetNavigationBoat(_boatSerial, out _, out _, out _, out _))
-            GameActions.Say("stop", isBoatNavigation: true);
+            SayBoatNavigationCommand("stop");
 
         _boatSearch?.Cancel();
         _boatSearch?.Dispose();
@@ -267,5 +284,17 @@ public partial class WorldMapGump
         _boatMotion = BoatMotion.Stopped;
         _boatStep = 0;
         FinishNavigation(status);
+
+        if (!IsDetached && World.InGame)
+        {
+            string? message = status switch
+            {
+                MapRouteStatus.NoBoatRoute => Configuration.TazLang.Get("detached_map_no_boat_route"),
+                MapRouteStatus.BoatBlocked => Configuration.TazLang.Get("detached_map_boat_blocked"),
+                _ => null
+            };
+            if (message != null)
+                GameActions.Print(World, message);
+        }
     }
 }
