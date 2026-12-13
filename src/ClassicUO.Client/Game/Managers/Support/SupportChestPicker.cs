@@ -14,7 +14,7 @@ namespace ClassicUO.Game.Managers.Support;
 internal sealed class SupportChestPicker(World world, SupportStatus status)
 {
     private const ushort CHEST_GRAPHIC = 0x2DF2;
-    private const ushort LOCKPICK_GRAPHIC = 0x14FC;
+    private const ushort LOCKPICK_GRAPHIC = 0x14FB;
     private const int SEARCH_RANGE = 20;
     private const int PICK_RANGE = 1;
     private const int SCAN_INTERVAL_MS = 500;
