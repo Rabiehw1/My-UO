@@ -90,6 +90,8 @@ internal static class UpdateSkills
 
                 if (haveCap)
                     cap = p.ReadUInt16BE();
+                else
+                    cap = ShardSkillCaps.CapFor(id, cap);
 
                 if (id < world.Player.Skills.Length)
                 {
