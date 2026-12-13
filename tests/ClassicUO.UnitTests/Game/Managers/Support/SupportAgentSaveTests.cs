@@ -141,6 +141,7 @@ public sealed class SupportAgentSaveTests
     [Theory]
     [InlineData(SupportClass.Ranger, true, 4)]
     [InlineData(SupportClass.MysticArcher, true, 5)]
+    [InlineData(SupportClass.Thief, true, 5)]
     [InlineData(SupportClass.BladeSinger, false, 2)]
     [InlineData(SupportClass.Paladin, false, 2)]
     public void NewClassPositioning_RoundTripsWithoutOverwritingOriginalSettings(

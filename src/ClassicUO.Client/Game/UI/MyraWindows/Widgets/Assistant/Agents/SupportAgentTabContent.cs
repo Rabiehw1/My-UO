@@ -88,7 +88,9 @@ internal static class SupportAgentTabContent
             var actions = new VerticalStackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Top };
             if (canUseAbilities)
             {
-                actions.Widgets.Add(BuildHealingSection(settings));
+                // Classes that only look after themselves (Thief) have no one else to heal.
+                if (SupportClassPresets.CanUseRole(settings.Class, SupportRole.Heal))
+                    actions.Widgets.Add(BuildHealingSection(settings));
                 var abilitiesPanel = new VerticalStackPanel { Spacing = 4 };
                 void RefreshAbilities() => FillAbilities(abilitiesPanel, settings, interaction, RefreshAbilities);
                 RefreshAbilities();
@@ -268,6 +270,7 @@ internal static class SupportAgentTabContent
         {
             SupportClass.Bard => "supportagent_bard_emergency_tooltip",
             SupportClass.Ranger => "supportagent_ranger_emergency_tooltip",
+            SupportClass.Thief => "supportagent_thief_emergency_tooltip",
             _ => "supportagent_emergency_enable_tooltip"
         };
         var emergencyRow = Row();
@@ -360,7 +363,7 @@ internal static class SupportAgentTabContent
                 row.Widgets.Add(BuildAbilitySource(ability, settings, interaction, refresh));
             panel.Widgets.Add(row);
 
-            if (ability.Role is SupportRole.LowMana or SupportRole.LowStamina)
+            if (ability.Role is SupportRole.LowMana or SupportRole.LowStamina or SupportRole.LowHealth)
             {
                 var threshold = Row();
                 threshold.Widgets.Add(Number(
@@ -476,8 +479,12 @@ internal static class SupportAgentTabContent
 
     private static string ThresholdLabelKey(SupportAbility ability) =>
         ability.Action == SupportActionType.Meditate ? "supportagent_meditate_at"
-        : ability.Role == SupportRole.LowMana ? "supportagent_refresh_mana"
-        : "supportagent_refresh_stamina";
+        : ability.Role switch
+        {
+            SupportRole.LowMana => "supportagent_refresh_mana",
+            SupportRole.LowHealth => "supportagent_refresh_health",
+            _ => "supportagent_refresh_stamina"
+        };
 
     private static string RoleText(SupportRole role) => TazLang.Get("supportagent_role_" + role.ToString().ToLowerInvariant());
 

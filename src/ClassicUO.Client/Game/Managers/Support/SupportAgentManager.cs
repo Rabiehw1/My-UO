@@ -423,12 +423,65 @@ internal sealed class SupportAgentManager : IDisposable
         if (player.IsPoisoned && TryUseRole(classSettings, SupportRole.Cure, player, leader, player, now))
             return true;
 
+        if (TryUseRole(classSettings, SupportRole.LowHealth, player, leader, player, now)
+            || TryUseRole(classSettings, SupportRole.Heal, player, leader, player, now)
+            || HideWhileRetreating(player, settings, classSettings, leader, now))
+            return true;
+
         SupportCombatSettings combat = settings.ActiveCombat;
-        if (!TryUseRole(classSettings, SupportRole.Heal, player, leader, player, now)
-            && FindNearestEnemy(player, settings.LeaderSerial, combat, now) is { } threat
-            && threat.Distance <= combat.MeleeDangerRange)
-            MoveAwayFrom(player, threat, leader, settings, now);
+        if (FindNearestEnemy(player, settings.LeaderSerial, combat, now) is { } threat && threat.Distance <= combat.MeleeDangerRange)
+            MoveAwayFrom(player, threat, leader, settings, combat.PreferredMinRange, now);
         return true;
+    }
+
+    /// <summary>
+    /// For a helper with an enabled Hide ability: gets clear of enemies, hides and then stays put, since any step
+    /// reveals it. It still comes after a leader who walked out of reach, giving up the hiding place.
+    /// </summary>
+    /// <returns>True when hiding decided this tick.</returns>
+    private bool HideWhileRetreating(
+        PlayerMobile player,
+        SupportAgentSave settings,
+        SupportClassSettings classSettings,
+        Mobile? leader,
+        long now
+    )
+    {
+        if (!HasEnabledAbility(classSettings, SupportRole.Hide))
+            return false;
+
+        if (player.IsHidden)
+        {
+            if (leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance)
+                FollowLeader(player, leader, settings);
+            else
+                StopMoving(player);
+            return true;
+        }
+
+        // The shard refuses to hide while a hostile is this close, so get clear first.
+        int blockingRange = SupportHiding.BlockingRange(player.Skills[SupportHiding.SKILL_ID].Value);
+        if (FindNearestEnemy(player, settings.LeaderSerial, settings.ActiveCombat, now) is { } threat
+            && threat.Distance <= blockingRange)
+        {
+            MoveAwayFrom(player, threat, leader, settings, blockingRange + 1, now);
+            return true;
+        }
+
+        StopMoving(player);
+        TryUseRole(classSettings, SupportRole.Hide, player, leader, null, now);
+        return true;
+    }
+
+    private static bool HasEnabledAbility(SupportClassSettings classSettings, SupportRole role)
+    {
+        foreach (SupportAbility ability in classSettings.Abilities)
+        {
+            if (ability.Enabled && ability.Role == role)
+                return true;
+        }
+
+        return false;
     }
 
     /// <returns>True when a command used up this tick.</returns>
@@ -653,14 +706,21 @@ internal sealed class SupportAgentManager : IDisposable
             || FindNearestEnemy(player, settings.LeaderSerial, settings.ActiveCombat, now) == null;
     }
 
-    /// <summary>Drinks a mana or stamina potion when the helper's own bar is low; mana first.</summary>
+    /// <summary>Drinks a potion when one of the helper's own bars is low: health, then mana, then stamina.</summary>
     private bool TryRefresh(PlayerMobile player, SupportClassSettings classSettings, Mobile? leader, long now) =>
-        TryUseRole(classSettings, SupportRole.LowMana, player, leader, player, now)
+        TryUseRole(classSettings, SupportRole.LowHealth, player, leader, player, now)
+        || TryUseRole(classSettings, SupportRole.LowMana, player, leader, player, now)
         || TryUseRole(classSettings, SupportRole.LowStamina, player, leader, player, now);
 
-    /// <summary>Low-bar abilities wait until their bar reaches the ability's %; every other role always qualifies.</summary>
-    private static bool IsBelowThreshold(SupportAbility ability, PlayerMobile player) => ability.Role switch
+    /// <summary>
+    /// Low-bar abilities wait until their bar reaches the ability's %; every other role always qualifies. While the
+    /// helper saves itself, health abilities keep going up to the recovery %, so it doesn't sit hurt in between.
+    /// </summary>
+    private bool IsBelowThreshold(SupportAbility ability, PlayerMobile player) => ability.Role switch
     {
+        SupportRole.LowHealth => HealthPercent(player) <= (_retreating
+            ? Math.Max(ability.ThresholdPercent, Settings.Emergency.RecoveryHealth - 1)
+            : ability.ThresholdPercent),
         SupportRole.LowMana => Percent(player.Mana, player.ManaMax) <= ability.ThresholdPercent,
         SupportRole.LowStamina => Percent(player.Stamina, player.StaminaMax) <= ability.ThresholdPercent,
         _ => true
@@ -797,7 +857,7 @@ internal sealed class SupportAgentManager : IDisposable
         }
 
         _status.Show(TazLang.Get("supportagent_status_backingoff"), SupportStatus.HUE_COMBAT);
-        MoveAwayFrom(player, enemy, leader, settings, now);
+        MoveAwayFrom(player, enemy, leader, settings, settings.ActiveCombat.PreferredMinRange, now);
     }
 
     /// <summary>
@@ -912,11 +972,18 @@ internal sealed class SupportAgentManager : IDisposable
     }
 
     /// <summary>
-    /// Walks away from <paramref name="enemy" /> until about the preferred range apart, in the direction that keeps
-    /// the helper within reach of the leader. Without that, a retreat could cross the catch-up distance and send
-    /// the helper straight back past the enemy.
+    /// Walks away from <paramref name="enemy" /> until about <paramref name="range" /> tiles apart, in the direction
+    /// that keeps the helper within reach of the leader. Without that, a retreat could cross the catch-up distance
+    /// and send the helper straight back past the enemy.
     /// </summary>
-    private void MoveAwayFrom(PlayerMobile player, Mobile enemy, Mobile? leader, SupportAgentSave settings, long now)
+    private void MoveAwayFrom(
+        PlayerMobile player,
+        Mobile enemy,
+        Mobile? leader,
+        SupportAgentSave settings,
+        int range,
+        long now
+    )
     {
         if (now < _nextRetreatPath || (player.Pathfinder.AutoWalking && _retreatEnemy == enemy.Serial
             && Math.Max(Math.Abs(enemy.X - _retreatX), Math.Abs(enemy.Y - _retreatY)) <= FOLLOW_REPATH_TILES))
@@ -939,7 +1006,7 @@ internal sealed class SupportAgentManager : IDisposable
             LeaderY = stayNearLeader ? leader!.Y : 0,
             // One tile inside the catch-up distance, so the retreat itself never triggers a catch-up.
             LeaderLimit = Math.Max(1, settings.ActiveFollow.MaxLeaderDistance - 1),
-            Step = Math.Max(MIN_RETREAT_STEP, settings.ActiveCombat.PreferredMinRange - enemy.Distance)
+            Step = Math.Max(MIN_RETREAT_STEP, range - enemy.Distance)
         };
 
         int tried = 0;
@@ -1144,6 +1211,12 @@ internal sealed class SupportAgentManager : IDisposable
                 break;
             case SupportRole.Bless:
                 _status.Show(TazLang.Get("supportagent_status_blessing", [name]), SupportStatus.HUE_BUFF);
+                break;
+            case SupportRole.Hide:
+                _status.Show(TazLang.Get("supportagent_status_hiding"), SupportStatus.HUE_BUFF);
+                break;
+            case SupportRole.LowHealth:
+                _status.Show(ability.DisplayName, SupportStatus.HUE_GOOD);
                 break;
             case SupportRole.LowMana when ability.Action == SupportActionType.Meditate:
                 _status.Show(TazLang.Get("supportagent_status_meditating"), SupportStatus.HUE_BUFF);

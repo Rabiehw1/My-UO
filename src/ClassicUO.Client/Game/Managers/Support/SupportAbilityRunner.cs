@@ -105,6 +105,7 @@ internal sealed class SupportAbilityRunner
             SupportActionType.Say => !string.IsNullOrWhiteSpace(ability.Text),
             // The shard refuses these outright; see SupportMeditation for the rest.
             SupportActionType.Meditate => !player.InWarMode && !player.IsPoisoned && player.Mana < player.ManaMax,
+            SupportActionType.Hide => !player.InWarMode && !player.IsHidden,
             _ => false
         };
     }
@@ -129,6 +130,7 @@ internal sealed class SupportAbilityRunner
             SupportActionType.Bandage => targetSerial != 0 && GameActions.UseBandageOnTarget(_world, targetSerial, TARGET_CURSOR_GRACE_MS),
             SupportActionType.Say => Say(ability),
             SupportActionType.Meditate => Meditate(),
+            SupportActionType.Hide => Hide(),
             _ => false
         };
 
@@ -329,6 +331,12 @@ internal sealed class SupportAbilityRunner
 
         ability.ItemSerial = item.Serial;
         _seenItems.Add(item.Serial);
+        return true;
+    }
+
+    private static bool Hide()
+    {
+        GameActions.UseSkill(SupportHiding.SKILL_ID);
         return true;
     }
 

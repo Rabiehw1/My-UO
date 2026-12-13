@@ -53,6 +53,21 @@ internal static class SupportClassPresets
     private const ushort MANA_REFRESH_HUE = 0x0486;
     private const ushort STAMINA_REFRESH_GRAPHIC = 0x0F0B;
     private const ushort STAMINA_REFRESH_HUE = 0;
+
+    /// <summary>Yellow heal potions: every plain and levelled heal potion shares the graphic; Tamla is hued.</summary>
+    private const ushort HEAL_POTION_GRAPHIC = 0x0F0C;
+
+    private const ushort HEAL_POTION_HUE = 0;
+    private const ushort TAMLA_HEAL_HUE = 155;
+
+    /// <summary>Default health % the Thief drinks a heal potion at.</summary>
+    private const int HEAL_POTION_PERCENT = 70;
+
+    /// <summary>Time the helper stands still after using Hiding, for the shard to reply.</summary>
+    private const int HIDE_REPLY_MS = 1000;
+
+    /// <summary>Wait between Hiding attempts.</summary>
+    private const int HIDE_RETRY_MS = 5000;
     private const int POTION_COOLDOWN_MS = 10000;
 
     /// <summary>Time the helper stands still after using Meditation, for the shard to reply.</summary>
@@ -79,10 +94,15 @@ internal static class SupportClassPresets
 
     public static bool CanAttack(SupportClass supportClass) => supportClass != SupportClass.Bard;
 
+    /// <summary>Whether <paramref name="supportClass" /> takes on <paramref name="role" /> at all.</summary>
+    /// <param name="supportClass">The helper's class.</param>
+    /// <param name="role">The role to check.</param>
+    /// <returns>False for roles the class never fills, e.g. a Thief healing others.</returns>
     public static bool CanUseRole(SupportClass supportClass, SupportRole role) => supportClass switch
     {
         SupportClass.Bard => role == SupportRole.Heal,
         SupportClass.Ranger => false,
+        SupportClass.Thief => role is SupportRole.LowHealth or SupportRole.Hide,
         _ => true
     };
 
@@ -97,21 +117,23 @@ internal static class SupportClassPresets
         SupportClass.MysticArcher => CreateMysticArcher(),
         SupportClass.BladeSinger => CreateBladeSinger(),
         SupportClass.Paladin => CreatePaladin(),
+        SupportClass.Thief => CreateThief(),
         _ => CreateBard()
     };
 
     public static SupportClassSettings CreateSettings(SupportClass supportClass)
     {
         var settings = new SupportClassSettings { Class = supportClass, Abilities = Create(supportClass) };
-        if (supportClass is SupportClass.Ranger or SupportClass.MysticArcher)
+        if (supportClass is SupportClass.Ranger or SupportClass.MysticArcher or SupportClass.Thief)
         {
-            bool mysticArcher = supportClass == SupportClass.MysticArcher;
+            // Mystic Archers and Thieves shoot with bows and hang back a little further than Rangers.
+            bool farArcher = supportClass != SupportClass.Ranger;
             settings.Follow = new SupportFollowSettings
             {
-                FollowDistance = mysticArcher ? 5 : 4,
-                MaxLeaderDistance = mysticArcher ? 9 : 8
+                FollowDistance = farArcher ? 5 : 4,
+                MaxLeaderDistance = farArcher ? 9 : 8
             };
-            settings.Combat = new SupportCombatSettings { PreferredMinRange = mysticArcher ? 6 : 5 };
+            settings.Combat = new SupportCombatSettings { PreferredMinRange = farArcher ? 6 : 5 };
         }
         else if (supportClass is SupportClass.BladeSinger or SupportClass.Paladin)
         {
@@ -229,6 +251,23 @@ internal static class SupportClassPresets
         StaminaRefresh("paladin.staminarefresh")
     ];
 
+    private static List<SupportAbility> CreateThief() =>
+    [
+        Potion("thief.tamlaheal", "Tamla heal potion", SupportRole.LowHealth, HEAL_POTION_GRAPHIC, TAMLA_HEAL_HUE, HEAL_POTION_PERCENT),
+        Potion("thief.healpotion", "Heal potion", SupportRole.LowHealth, HEAL_POTION_GRAPHIC, HEAL_POTION_HUE, HEAL_POTION_PERCENT),
+        new()
+        {
+            Id = "thief.hide",
+            Name = "Hide",
+            Role = SupportRole.Hide,
+            Action = SupportActionType.Hide,
+            Target = SupportTargetMode.None,
+            CastTimeMs = HIDE_REPLY_MS,
+            RecoveryMs = 250,
+            CooldownMs = HIDE_RETRY_MS
+        }
+    ];
+
     private static SupportAbility ManaRefresh(string id) =>
         Potion(id, "Mana refresh potion", SupportRole.LowMana, MANA_REFRESH_GRAPHIC, MANA_REFRESH_HUE);
 
@@ -248,7 +287,14 @@ internal static class SupportClassPresets
         CooldownMs = MEDITATE_RETRY_MS
     };
 
-    private static SupportAbility Potion(string id, string name, SupportRole role, ushort graphic, ushort hue) => new()
+    private static SupportAbility Potion(
+        string id,
+        string name,
+        SupportRole role,
+        ushort graphic,
+        ushort hue,
+        int thresholdPercent = DEFAULT_REFRESH_PERCENT
+    ) => new()
     {
         Id = id,
         Name = name,
@@ -257,6 +303,7 @@ internal static class SupportClassPresets
         Target = SupportTargetMode.None,
         ItemGraphic = graphic,
         ItemHue = hue,
+        ThresholdPercent = thresholdPercent,
         CooldownMs = POTION_COOLDOWN_MS,
         RecoveryMs = 500
     };

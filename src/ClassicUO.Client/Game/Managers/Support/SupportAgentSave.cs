@@ -18,7 +18,8 @@ public enum SupportClass
     Ranger,
     MysticArcher,
     BladeSinger,
-    Paladin
+    Paladin,
+    Thief
 }
 
 /// <summary>When the support agent uses an ability.</summary>
@@ -43,7 +44,16 @@ public enum SupportRole
     LowMana,
 
     /// <summary>The helper's own stamina is at or below the ability's <see cref="SupportAbility.ThresholdPercent" />.</summary>
-    LowStamina
+    LowStamina,
+
+    /// <summary>
+    /// The helper's own health is at or below the ability's <see cref="SupportAbility.ThresholdPercent" />, or below
+    /// the recovery % while it is saving itself.
+    /// </summary>
+    LowHealth,
+
+    /// <summary>Used while the helper is saving itself, once no enemy is close enough to stop it.</summary>
+    Hide
 }
 
 /// <summary>How an ability is performed.</summary>
@@ -68,7 +78,10 @@ public enum SupportActionType
     CastShardSpell,
 
     /// <summary>Use the Meditation skill and hold still while the trance lasts.</summary>
-    Meditate
+    Meditate,
+
+    /// <summary>Use the Hiding skill.</summary>
+    Hide
 }
 
 /// <summary>Who an ability is aimed at.</summary>
