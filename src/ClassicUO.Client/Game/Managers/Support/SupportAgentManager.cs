@@ -96,6 +96,7 @@ internal sealed class SupportAgentManager : IDisposable
     private readonly World _world;
     private readonly SupportAbilityRunner _runner;
     private readonly SupportStatus _status;
+    private readonly SupportChestPicker _chestPicker;
     private readonly List<Mobile> _group = new();
     private readonly RangerPetOrder _petOrder = new();
     private readonly SupportMeditation _meditation = new();
@@ -128,7 +129,8 @@ internal sealed class SupportAgentManager : IDisposable
     private int _retreatX, _retreatY;
     private long _warModeRetryAt;
 
-    internal bool IsUsingAbility => _wasEnabled && Settings.Enabled && (Time.Ticks < _castUntil || _runner.IsWaiting);
+    internal bool IsUsingAbility => _wasEnabled && Settings.Enabled
+        && (Time.Ticks < _castUntil || _runner.IsWaiting || _chestPicker.IsWaitingForCursor);
     internal bool IsWaitingForPetCursor => _petOrder.IsWaitingForCursor(Time.Ticks);
 
     private long _followOverrideUntil;
@@ -150,6 +152,7 @@ internal sealed class SupportAgentManager : IDisposable
     {
         _world = World.Instance;
         _status = new SupportStatus(_world, () => Settings.ShowStatusOverhead);
+        _chestPicker = new SupportChestPicker(_world, _status);
         _healOrder = CompareHealNeed;
         _runner = new SupportAbilityRunner(_world, name => _status.Problem("nogump:" + name, TazLang.Get("supportagent_status_nogump", [name])));
         EventSink.MessageReceived += OnMessageReceived;
@@ -280,6 +283,18 @@ internal sealed class SupportAgentManager : IDisposable
             _petOrder.Complete();
     }
 
+    internal bool TryChestCursor(CursorTarget cursor, TargetType targetType)
+    {
+        if (!_chestPicker.IsWaitingForCursor || _settings is not { Enabled: true, Class: SupportClass.Thief } settings
+            || _world.Player is not { IsDead: false } player)
+            return false;
+
+        Mobile? leader = GetLeader(settings);
+        long now = Time.Ticks;
+        return _chestPicker.TryCursor(cursor, targetType, player, settings, leader,
+            ChestApproachInterrupted(player, settings, leader, now), now);
+    }
+
     /// <summary>Saves settings and detaches from game events; called when the game scene unloads.</summary>
     public void Dispose()
     {
@@ -296,10 +311,9 @@ internal sealed class SupportAgentManager : IDisposable
     private void Tick(PlayerMobile player, SupportAgentSave settings, long now)
     {
         SupportClassSettings classSettings = settings.GetClassSettings(settings.Class);
-        Mobile? leader = settings.LeaderSerial != 0 ? _world.Mobiles.Get(settings.LeaderSerial) : null;
-
-        if (leader is { IsDestroyed: true })
-            leader = null;
+        Mobile? leader = GetLeader(settings);
+        bool chestInterrupted = ChestApproachInterrupted(player, settings, leader, now);
+        _chestPicker.CheckApproach(player, settings, leader, chestInterrupted, now);
 
         bool canAttack = SupportClassPresets.CanAttack(settings.Class);
         if (!canAttack)
@@ -350,9 +364,25 @@ internal sealed class SupportAgentManager : IDisposable
         _currentEnemy = 0;
         SetWarMode(player, false);
 
+        if (settings.Class == SupportClass.Thief && !chestInterrupted
+            && !Trainer.TrainerSkillUser.CursorBusy(_world) && !AutoSkinningManager.Instance.IsWaitingForCursor
+            && !IsWaitingForAnotherHeal && !BandageManager.Instance.IsBandaging && !player.IsCasting
+            && !ShardSpellCaster.Instance.IsCasting && !Client.Game.UO.GameCursor.ItemHold.Enabled
+            && _chestPicker.Update(player, settings, leader, now))
+            return;
+
         if (leader != null)
             FollowLeader(player, leader, settings);
     }
+
+    private Mobile? GetLeader(SupportAgentSave settings) =>
+        settings.LeaderSerial != 0 && _world.Mobiles.Get(settings.LeaderSerial) is { IsDestroyed: false } leader
+            ? leader : null;
+
+    private bool ChestApproachInterrupted(PlayerMobile player, SupportAgentSave settings, Mobile? leader, long now) =>
+        _retreating || _followRequested || now < _followOverrideUntil
+        || (settings.Emergency.Enabled && HealthPercent(player) <= settings.Emergency.EmergencyHealth)
+        || (leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance);
 
     /// <summary>
     /// Keeps the helper still while it meditates, since any step ends the trance. Catching up with the leader, an
@@ -638,7 +668,7 @@ internal sealed class SupportAgentManager : IDisposable
         if (!SupportClassPresets.CanUseRole(classSettings.Class, role)
             || now < _castUntil || _runner.IsWaiting || player.IsCasting || _world.TargetManager.IsTargeting
             || TargetManager.NextAutoTarget.IsSet || ShardSpellCaster.Instance.IsCasting
-            || BandageManager.Instance.IsBandaging || IsWaitingForAnotherHeal || IsWaitingForPetCursor
+            || BandageManager.Instance.IsBandaging || IsWaitingForAnotherHeal || IsWaitingForPetCursor || _chestPicker.IsWaitingForCursor
             || Client.Game.UO.GameCursor.ItemHold.Enabled
             || (role != SupportRole.Emergency && now < _abilityReadyAt))
             return false;
@@ -987,7 +1017,7 @@ internal sealed class SupportAgentManager : IDisposable
         mobile.Distance <= combat.AttackRange && IsHostile(mobile, player, leaderSerial, combat);
 
     /// <summary>Gray or red, alive, not human-bodied, and not the leader, the helper, a pet or a friend.</summary>
-    private static bool IsHostile(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat)
+    internal static bool IsHostile(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat)
     {
         if (mobile.IsDestroyed || mobile.IsDead || mobile.IsRenamable || mobile == player || mobile.Serial == leaderSerial)
             return false;
@@ -1195,6 +1225,7 @@ internal sealed class SupportAgentManager : IDisposable
 
     private void Stop(PlayerMobile player)
     {
+        _chestPicker.Reset(player);
         StopMoving(player);
         SetWarMode(player, false);
         _runner.Reset();
@@ -1308,7 +1339,13 @@ internal sealed class SupportAgentManager : IDisposable
     /// </summary>
     private void OnRawMessageReceived(object? sender, MessageEventArgs e)
     {
-        if (e.Parent != null || string.IsNullOrEmpty(e.Text) || _settings is not { Enabled: true })
+        if (string.IsNullOrEmpty(e.Text) || _settings is not { Enabled: true } settings)
+            return;
+
+        if (settings.Class == SupportClass.Thief)
+            _chestPicker.OnJournal(e, Time.Ticks);
+
+        if (e.Parent != null)
             return;
 
         if (_meditation.OnSystemMessage(e.Text, Time.Ticks) is { } refusal)

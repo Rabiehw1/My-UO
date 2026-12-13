@@ -6,6 +6,17 @@ namespace ClassicUO.UnitTests.Game.Managers.Support;
 public class SupportThiefTests
 {
     [Theory]
+    [InlineData("You have unlocked a level 2 chest!", 2)]
+    [InlineData("You see: You have unlocked a level 6\nchest!", 6)]
+    [InlineData("YOU HAVE UNLOCKED A LEVEL 12 CHEST!", 12)]
+    [InlineData("The lock quickly yields to your skill.", null)]
+    [InlineData("You have 5 minutes to loot the chest.", null)]
+    public void ReadsTheLevelFromTheShardUnlockConfirmation(string message, int? expected)
+    {
+        Assert.Equal(expected, SupportChestPicker.ParseChestLevel(message));
+    }
+
+    [Theory]
     [InlineData(10f, 10)]
     [InlineData(15f, 10)]
     [InlineData(15.1f, 9)]
