@@ -115,7 +115,7 @@ internal sealed class SupportAgentManager : IDisposable
     private int _followTargetX;
     private int _followTargetY;
     private long _lastAttack;
-    private uint _attackRequested;
+    private SupportAttackRequest _attackRequest;
     private int _attackAttempts;
     private bool _attackConfirmed;
     // Kiting: a back-off episode starts when an enemy reaches the helper after it had made a gap.
@@ -210,6 +210,7 @@ internal sealed class SupportAgentManager : IDisposable
     public void SetClass(SupportClass supportClass)
     {
         Settings.Class = supportClass;
+        _attackRequest = default;
         _runner.Reset();
         _healRequested = _blessRequested = false;
         _petOrder.Reset();
@@ -771,6 +772,7 @@ internal sealed class SupportAgentManager : IDisposable
         _castUntil = now + (ability.Action == SupportActionType.Bandage
             ? Math.Max(ability.CastTimeMs, ability.CooldownMs) : ability.CastTimeMs);
         _abilityReadyAt = _castUntil + ability.RecoveryMs;
+        _attackRequest.OnAbilityStarted(ability, _abilityReadyAt);
         ShowAbilityStatus(ability, patient);
     }
 
@@ -911,13 +913,16 @@ internal sealed class SupportAgentManager : IDisposable
         // A confirmation only counts for an attack sent in this request and while still in war mode: the
         // client's confirmed target outlives a pause in the fight (catching up, an emergency), and trusting it
         // would leave the helper idle with war mode off.
-        bool newRequest = _attackRequested != enemy.Serial;
+        if (now < _attackRequest.ReadyAt)
+            return true;
+
+        bool newRequest = _attackRequest.Target != enemy.Serial;
         bool confirmed = !newRequest && player.InWarMode && _world.TargetManager.ConfirmedAttack == enemy.Serial;
 
         // A new enemy, or a confirmed attack that was since dropped, starts a fresh set of tries.
         if (newRequest || (_attackConfirmed && !confirmed))
         {
-            _attackRequested = enemy.Serial;
+            _attackRequest = new SupportAttackRequest(enemy.Serial);
             _attackAttempts = 0;
         }
 
@@ -936,7 +941,7 @@ internal sealed class SupportAgentManager : IDisposable
             Log.Debug($"Support Agent gave up on 0x{enemy.Serial:X8}: attack never confirmed.");
             _ignoredEnemies[enemy.Serial] = now + IGNORE_ENEMY_MS;
             _currentEnemy = 0;
-            _attackRequested = 0;
+            _attackRequest = default;
             return false;
         }
 
@@ -1201,7 +1206,7 @@ internal sealed class SupportAgentManager : IDisposable
     private void SetWarMode(PlayerMobile player, bool enabled, bool forcePeace = false)
     {
         if (!enabled)
-            _attackRequested = 0;
+            _attackRequest = default;
 
         if (Time.Ticks < _warModeRetryAt)
             return;
@@ -1412,6 +1417,24 @@ internal sealed class SupportAgentManager : IDisposable
         && (text.Length == words.Length || !char.IsLetterOrDigit(text[words.Length]));
 
     #endregion
+}
+
+/// <summary>Only an uninterrupted attack request can use the shard's last confirmation.</summary>
+internal struct SupportAttackRequest(uint target)
+{
+    internal uint Target { get; private set; } = target;
+    internal long ReadyAt { get; private set; }
+
+    internal void OnAbilityStarted(SupportAbility ability, long recoveryEnds)
+    {
+        // Throwing shurikens can stop combat without clearing the shard's confirmed target.
+        // Leave enemy selection to Fight so it can check range and safety again after recovery.
+        if (ability.Role == SupportRole.AreaAttack)
+        {
+            Target = 0;
+            ReadyAt = recoveryEnds;
+        }
+    }
 }
 
 /// <summary>Tile positions and limits for one retreat-direction choice.</summary>

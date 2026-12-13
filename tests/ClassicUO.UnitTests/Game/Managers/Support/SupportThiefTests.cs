@@ -98,6 +98,29 @@ public class SupportThiefTests
     }
 
     [Fact]
+    public void ThrowInvalidatesPreviousAttackUntilRecoveryEnds()
+    {
+        var abilities = SupportClassPresets.Create(SupportClass.Thief);
+        var throwAbility = abilities.Find(a => a.Role == SupportRole.AreaAttack)!;
+        var request = new SupportAttackRequest(123);
+        request.OnAbilityStarted(throwAbility, 1000 + throwAbility.RecoveryMs);
+
+        Assert.Equal(0u, request.Target);
+        Assert.Equal(1500L, request.ReadyAt);
+    }
+
+    [Fact]
+    public void HealingDoesNotRestartAnExistingAttack()
+    {
+        var heal = SupportClassPresets.Create(SupportClass.Thief).Find(a => a.Role == SupportRole.LowHealth)!;
+        var request = new SupportAttackRequest(123);
+        request.OnAbilityStarted(heal, 1500);
+
+        Assert.Equal(123u, request.Target);
+        Assert.Equal(0L, request.ReadyAt);
+    }
+
+    [Fact]
     public void ThiefThrowsShurikensEvery45SecondsAtLevelSixRange()
     {
         SupportAbility shuriken = SupportClassPresets.Create(SupportClass.Thief).Find(a => a.Role == SupportRole.AreaAttack)!;

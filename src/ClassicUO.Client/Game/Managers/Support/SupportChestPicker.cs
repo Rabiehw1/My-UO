@@ -220,8 +220,7 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
         if (level is int number)
         {
             string announcement = TazLang.Get("supportagent_status_chestunlocked", [number.ToString(CultureInfo.InvariantCulture)]);
-            GameActions.Print(world, announcement, SupportStatus.HUE_GOOD);
-            status.Show(announcement, SupportStatus.HUE_GOOD);
+            GameActions.Say(announcement);
         }
     }
 
