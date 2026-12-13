@@ -42,12 +42,6 @@ internal sealed class SupportAbilityRunner
     private long _bookDeadline;
     private long _spellSendDeadline;
 
-    private void ReportNoGump(string name, Action<string> report)
-    {
-        _retryAt = Time.Ticks + 3000;
-        report(name);
-    }
-
     internal bool IsWaiting => _pendingGump.IsArmed || OwnsTarget || Time.Ticks < _spellSendDeadline
         || (_waitingForBook && ShardSpellCaster.Instance.IsCasting);
 
@@ -175,12 +169,6 @@ internal sealed class SupportAbilityRunner
             _spellStarted = null;
     }
 
-    private void TrackSpell(long now, int castTime)
-    {
-        _spellStarted = now;
-        _spellResponseWindow = castTime + TARGET_CURSOR_GRACE_MS;
-    }
-
     /// <summary>Clears pending responses, e.g. when the agent is turned off.</summary>
     public void Reset()
     {
@@ -197,6 +185,19 @@ internal sealed class SupportAbilityRunner
     #endregion
 
     #region Private methods
+
+    /// <summary>Holds off every ability briefly when an item's gump didn't open, and tells the player.</summary>
+    private void ReportNoGump(string name, Action<string> report)
+    {
+        _retryAt = Time.Ticks + 3000;
+        report(name);
+    }
+
+    private void TrackSpell(long now, int castTime)
+    {
+        _spellStarted = now;
+        _spellResponseWindow = castTime + TARGET_CURSOR_GRACE_MS;
+    }
 
     private bool CastSpell(SupportAbility ability, uint targetSerial, long now, Action<long> onCast)
     {

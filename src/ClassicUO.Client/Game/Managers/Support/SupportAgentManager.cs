@@ -57,6 +57,15 @@ internal sealed class SupportAgentManager : IDisposable
     /// <summary>Bandages only reach patients this close.</summary>
     private const int BANDAGE_RANGE = 2;
 
+    /// <summary>
+    /// The helper and the leader are healed before friends who are up to this many health % better off, so a
+    /// friend much closer to death still comes first.
+    /// </summary>
+    private const int PRIORITY_HEAL_BONUS = 15;
+
+    /// <summary>Below this health % a poisoned patient is healed before being cured, since a cure can fail.</summary>
+    private const int POISONED_HEAL_FIRST_PERCENT = 50;
+
     /// <summary>Attack requests sent to one enemy without the server confirming before it is skipped.</summary>
     private const int MAX_ATTACK_ATTEMPTS = 3;
 
@@ -90,6 +99,8 @@ internal sealed class SupportAgentManager : IDisposable
     private readonly List<Mobile> _group = new();
     private readonly RangerPetOrder _petOrder = new();
     private readonly SupportMeditation _meditation = new();
+    // Cached so sorting the group each tick allocates nothing.
+    private readonly Comparison<Mobile> _healOrder;
     // Enemies whose attacks were never confirmed, with when they may be tried again.
     private readonly Dictionary<uint, long> _ignoredEnemies = new();
 
@@ -139,6 +150,7 @@ internal sealed class SupportAgentManager : IDisposable
     {
         _world = World.Instance;
         _status = new SupportStatus(_world, () => Settings.ShowStatusOverhead);
+        _healOrder = CompareHealNeed;
         _runner = new SupportAbilityRunner(_world, name => _status.Problem("nogump:" + name, TazLang.Get("supportagent_status_nogump", [name])));
         EventSink.MessageReceived += OnMessageReceived;
         EventSink.RawMessageReceived += OnRawMessageReceived;
@@ -190,6 +202,8 @@ internal sealed class SupportAgentManager : IDisposable
         _healRequested = _blessRequested = _followRequested = false;
     }
 
+    /// <summary>Switches the helper to <paramref name="supportClass" /> and drops pending work of the old class.</summary>
+    /// <param name="supportClass">The new class.</param>
     public void SetClass(SupportClass supportClass)
     {
         Settings.Class = supportClass;
@@ -304,7 +318,7 @@ internal sealed class SupportAgentManager : IDisposable
         if (classSettings.Abilities.Count > 0)
         {
             BuildGroup(player, leader, settings);
-            if (TryCure(player, settings, classSettings, leader, now) || TryHeal(player, settings, classSettings, leader, now, null)
+            if (TryCure(player, classSettings, leader, now) || TryHeal(player, settings, classSettings, leader, now)
                 || TryBuff(player, classSettings, leader, now) || TryRefresh(player, classSettings, leader, now))
                 return;
         }
@@ -456,13 +470,21 @@ internal sealed class SupportAgentManager : IDisposable
             return false;
 
         _healRequested = false;
+
+        // Same reach as automatic heals: a heal cast from farther away fails and wastes the mana.
+        if (leader == null || leader.Distance > settings.HealRange)
+        {
+            _status.Show(TazLang.Get("supportagent_status_healtoofar"), SupportStatus.HUE_INFO);
+            return false;
+        }
+
         _currentEnemy = 0;
         _lastAttack = 0;
         SetWarMode(player, false);
         _status.Show(TazLang.Get("supportagent_status_healingyou"), SupportStatus.HUE_INFO);
 
         // The leader asked, so heal them whatever their health.
-        if (TryUseRole(classSettings, SupportRole.Heal, player, leader, leader ?? player, now))
+        if (TryUseRole(classSettings, SupportRole.Heal, player, leader, leader, now))
         {
             _followOverrideUntil = now + settings.Commands.FollowOverrideMs;
             return true;
@@ -471,7 +493,30 @@ internal sealed class SupportAgentManager : IDisposable
         return false;
     }
 
-    private bool TryCure(
+    /// <summary>
+    /// Cures poisoned group members. One who is also badly hurt gets a heal first: strong poison can resist the cure
+    /// several times, and the patient keeps losing health meanwhile.
+    /// </summary>
+    private bool TryCure(PlayerMobile player, SupportClassSettings classSettings, Mobile? leader, long now)
+    {
+        foreach (Mobile member in _group)
+        {
+            if (!member.IsPoisoned)
+                continue;
+
+            if (HealthPercent(member) < POISONED_HEAL_FIRST_PERCENT
+                && TryUseRole(classSettings, SupportRole.Heal, player, leader, member, now))
+                return true;
+
+            if (TryUseRole(classSettings, SupportRole.Cure, player, leader, member, now))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Heals the group member in most need below the heal threshold; see <see cref="HealNeed" />.</summary>
+    private bool TryHeal(
         PlayerMobile player,
         SupportAgentSave settings,
         SupportClassSettings classSettings,
@@ -479,42 +524,26 @@ internal sealed class SupportAgentManager : IDisposable
         long now
     )
     {
+        _group.Sort(_healOrder);
+
         foreach (Mobile member in _group)
         {
-            if (member.IsPoisoned && TryUseRole(classSettings, SupportRole.Cure, player, leader, member, now))
+            if (HealthPercent(member) < settings.HealThreshold
+                && TryUseRole(classSettings, SupportRole.Heal, player, leader, member, now))
                 return true;
         }
 
         return false;
     }
 
-    /// <param name="patient">Who to heal; null picks the most hurt group member below the threshold.</param>
-    private bool TryHeal(
-        PlayerMobile player,
-        SupportAgentSave settings,
-        SupportClassSettings classSettings,
-        Mobile? leader,
-        long now,
-        Mobile? patient
-    )
+    /// <summary>Health % used to order patients: lower is more urgent. The helper and leader count as worse off.</summary>
+    private int HealNeed(Mobile member)
     {
-        if (patient != null)
-            return TryUseRole(classSettings, SupportRole.Heal, player, leader, patient, now);
-
-        _group.Sort((left, right) =>
-        {
-            bool IsPriority(Mobile member) => member == player || member.Serial == settings.LeaderSerial;
-            int priority = IsPriority(right).CompareTo(IsPriority(left));
-            return priority != 0 ? priority : HealthPercent(left).CompareTo(HealthPercent(right));
-        });
-
-        foreach (Mobile member in _group)
-            if (HealthPercent(member) < settings.HealThreshold
-                && TryUseRole(classSettings, SupportRole.Heal, player, leader, member, now))
-                return true;
-
-        return false;
+        bool priority = member == _world.Player || member.Serial == Settings.LeaderSerial;
+        return HealthPercent(member) - (priority ? PRIORITY_HEAL_BONUS : 0);
     }
+
+    private int CompareHealNeed(Mobile left, Mobile right) => HealNeed(left).CompareTo(HealNeed(right));
 
     private bool TryBuff(PlayerMobile player, SupportClassSettings classSettings, Mobile? leader, long now) =>
         TryUseRole(classSettings, SupportRole.Buff, player, leader, null, now);

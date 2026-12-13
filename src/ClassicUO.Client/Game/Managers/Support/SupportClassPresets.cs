@@ -12,7 +12,7 @@ namespace ClassicUO.Game.Managers.Support;
 /// </summary>
 internal static class SupportClassPresets
 {
-    #region Private members
+    #region Public accessors
 
     /// <summary>
     /// Bumped when a class's default list changes in a way old saves can't just append to; saves below it get
@@ -20,21 +20,31 @@ internal static class SupportClassPresets
     /// </summary>
     public const int PRESET_VERSION = 1;
 
+    /// <summary>Default mana or stamina % for the refresh potions.</summary>
+    internal const int DEFAULT_REFRESH_PERCENT = 30;
+
+    /// <summary>Song of Life's position in the Songs book (see ShardSpellCatalog).</summary>
+    internal const int SONG_OF_LIFE_INDEX = 6;
+
+    #endregion
+
+    #region Private members
+
     /// <summary>Shard bandage time is 4.5 s; 4.7 s leaves a margin before the next one.</summary>
     private const int BANDAGE_TIME_MS = 4700;
 
-    /// <summary>Nagash's staff bless can only be used once every 30 minutes.</summary>
+    /// <summary>Nagash's staff, found by graphic and hue in the helper's hands or backpack.</summary>
     private const ushort NAGASH_STAFF_GRAPHIC = 0x13F9;
 
     private const ushort NAGASH_STAFF_HUE = 1950;
+
+    /// <summary>Nagash's staff bless can only be used once every 30 minutes.</summary>
     private const int NAGASH_BLESS_MS = 30 * 60 * 1000;
 
-    /// <summary>Positions in their books (see ShardSpellCatalog): Antidote is the Earth Book's 1st spell,
-    /// Angelic Aura the Holy Book's 4th.</summary>
+    // Positions in their books (see ShardSpellCatalog), counted from 0.
     private const int ANTIDOTE_INDEX = 0;
-
-    /// <summary>Default mana or stamina % for the refresh potions.</summary>
-    internal const int DEFAULT_REFRESH_PERCENT = 30;
+    private const int ANGELIC_AURA_INDEX = 3;
+    private const int NATURES_TOUCH_INDEX = 7;
 
     /// <summary>Grand Mage Refresh Elixir restores mana; every Refresh potion (plain, full, levelled) shares one
     /// graphic and restores stamina. The shard's drink delay is a few seconds; 10 s also avoids wasting potions.</summary>
@@ -50,10 +60,6 @@ internal static class SupportClassPresets
 
     /// <summary>Wait after a failed meditation attempt; a successful one is throttled by the shard's own messages.</summary>
     private const int MEDITATE_RETRY_MS = 5000;
-
-    private const int ANGELIC_AURA_INDEX = 3;
-    private const int NATURES_TOUCH_INDEX = 7;
-    internal const int SONG_OF_LIFE_INDEX = 6;
 
     #endregion
 
