@@ -872,10 +872,17 @@ internal sealed class SupportAgentManager : IDisposable
     /// <returns>False when the enemy was just given up on.</returns>
     private bool Attack(PlayerMobile player, Mobile enemy, SupportCombatSettings combat, long now)
     {
-        bool confirmed = _world.TargetManager.ConfirmedAttack == enemy.Serial;
+        // War mode stays on for the whole fight; a no-op once it is on.
+        SetWarMode(player, true);
+
+        // A confirmation only counts for an attack sent in this request and while still in war mode: the
+        // client's confirmed target outlives a pause in the fight (catching up, an emergency), and trusting it
+        // would leave the helper idle with war mode off.
+        bool newRequest = _attackRequested != enemy.Serial;
+        bool confirmed = !newRequest && player.InWarMode && _world.TargetManager.ConfirmedAttack == enemy.Serial;
 
         // A new enemy, or a confirmed attack that was since dropped, starts a fresh set of tries.
-        if (_attackRequested != enemy.Serial || (_attackConfirmed && !confirmed))
+        if (newRequest || (_attackConfirmed && !confirmed))
         {
             _attackRequested = enemy.Serial;
             _attackAttempts = 0;
@@ -900,7 +907,6 @@ internal sealed class SupportAgentManager : IDisposable
             return false;
         }
 
-        SetWarMode(player, true);
         if (_attackAttempts == 0)
             _world.TargetManager.ConfirmedAttack = 0;
         GameActions.Attack(_world, enemy.Serial);
