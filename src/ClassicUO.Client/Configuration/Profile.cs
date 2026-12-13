@@ -1029,6 +1029,9 @@ namespace ClassicUO.Configuration
         public bool ReduceFrozenMessages { get; set; }
         public Game.Managers.Trainer.TrainerSettings Trainer { get; set; } = new();
         public bool MuteSpellPowerWords { get; set; }
+
+        /// <summary>Skill caps in tenths by skill ID, read from the shard's .showcaps window.</summary>
+        public Dictionary<int, int> ShardSkillCaps { get; set; } = new();
         public Dictionary<string, bool> SpellPowerWordOverrides { get; set; } = new();
         public Dictionary<string, bool> OnScreenMessagePhrases { get; set; } = new();
         public bool DisableAutolootCorpseRetry { get; set; } = false;

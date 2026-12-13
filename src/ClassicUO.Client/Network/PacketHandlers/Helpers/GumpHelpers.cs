@@ -60,6 +60,8 @@ internal static class GumpHelpers
         if (string.IsNullOrEmpty(layout))
             return null;
 
+        ShardSkillCaps.TryLearn(world, layout, lines);
+
         List<string> cmdlist = GetParser().GetTokens(layout);
         int cmdlen = cmdlist.Count;
 
