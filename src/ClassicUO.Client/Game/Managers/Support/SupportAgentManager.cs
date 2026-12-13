@@ -57,11 +57,40 @@ internal sealed class SupportAgentManager : IDisposable
     /// <summary>Bandages only reach patients this close.</summary>
     private const int BANDAGE_RANGE = 2;
 
+    /// <summary>Attack requests sent to one enemy without the server confirming before it is skipped.</summary>
+    private const int MAX_ATTACK_ATTEMPTS = 3;
+
+    /// <summary>How long an enemy that never confirmed an attack (behind a wall, not attackable) is skipped.</summary>
+    private const int IGNORE_ENEMY_MS = 30000;
+
+    /// <summary>Back-offs within <see cref="KITE_WINDOW_MS" /> that mean the enemy keeps catching up.</summary>
+    private const int KITE_LIMIT = 3;
+
+    private const int KITE_WINDOW_MS = 10000;
+
+    /// <summary>After <see cref="KITE_LIMIT" /> back-offs the helper stands and shoots this long instead.</summary>
+    private const int HOLD_GROUND_MS = 6000;
+
+    private const int RETREAT_REPATH_MS = 500;
+
+    /// <summary>Each retreat walks at least this far, so it isn't a single shuffle step.</summary>
+    private const int MIN_RETREAT_STEP = 2;
+
+    /// <summary>Directions tried per retreat when the best ones are blocked; each try runs the pathfinder.</summary>
+    private const int MAX_RETREAT_TRIES = 3;
+
+    /// <summary>Unit steps of the eight compass directions, clockwise from north.</summary>
+    private static readonly sbyte[] DIRECTION_X = [0, 1, 1, 1, 0, -1, -1, -1];
+
+    private static readonly sbyte[] DIRECTION_Y = [-1, -1, 0, 1, 1, 1, 0, -1];
+
     private readonly World _world;
     private readonly SupportAbilityRunner _runner;
     private readonly SupportStatus _status;
     private readonly List<Mobile> _group = new();
     private readonly RangerPetOrder _petOrder = new();
+    // Enemies whose attacks were never confirmed, with when they may be tried again.
+    private readonly Dictionary<uint, long> _ignoredEnemies = new();
 
     private SupportAgentSave? _settings;
     private long _nextTick;
@@ -75,6 +104,12 @@ internal sealed class SupportAgentManager : IDisposable
     private long _lastAttack;
     private uint _attackRequested;
     private int _attackAttempts;
+    private bool _attackConfirmed;
+    // Kiting: a back-off episode starts when an enemy reaches the helper after it had made a gap.
+    private bool _backingOff;
+    private int _backOffCount;
+    private long _backOffWindowStart;
+    private long _holdGroundUntil;
     private long _nextRetreatPath;
     private long _nextFollowPath;
     private uint _retreatEnemy;
@@ -288,7 +323,7 @@ internal sealed class SupportAgentManager : IDisposable
             return;
         }
 
-        if (canAttack && settings.ActiveCombat.Enabled && Fight(player, settings, now))
+        if (canAttack && settings.ActiveCombat.Enabled && Fight(player, leader, settings, now))
             return;
 
         _currentEnemy = 0;
@@ -348,9 +383,9 @@ internal sealed class SupportAgentManager : IDisposable
 
         SupportCombatSettings combat = settings.ActiveCombat;
         if (!TryUseRole(classSettings, SupportRole.Heal, player, leader, player, now)
-            && FindNearestEnemy(player, settings.LeaderSerial, combat) is { } threat
+            && FindNearestEnemy(player, settings.LeaderSerial, combat, now) is { } threat
             && threat.Distance <= combat.MeleeDangerRange)
-            MoveAwayFrom(player, threat, combat.PreferredMinRange, now);
+            MoveAwayFrom(player, threat, leader, settings, now);
         return true;
     }
 
@@ -621,13 +656,13 @@ internal sealed class SupportAgentManager : IDisposable
     }
 
     /// <returns>True while an enemy is being fought or avoided.</returns>
-    private bool Fight(PlayerMobile player, SupportAgentSave settings, long now)
+    private bool Fight(PlayerMobile player, Mobile? leader, SupportAgentSave settings, long now)
     {
         SupportCombatSettings combat = settings.ActiveCombat;
         Mobile? enemy = _currentEnemy != 0 ? _world.Mobiles.Get(_currentEnemy) : null;
 
-        if (enemy == null || !IsValidEnemy(enemy, player, settings.LeaderSerial, combat))
-            enemy = FindNearestEnemy(player, settings.LeaderSerial, combat);
+        if (enemy == null || IsIgnored(enemy.Serial, now) || !IsValidEnemy(enemy, player, settings.LeaderSerial, combat))
+            enemy = FindNearestEnemy(player, settings.LeaderSerial, combat, now);
 
         uint previousEnemy = _currentEnemy;
         _currentEnemy = enemy?.Serial ?? 0;
@@ -641,34 +676,107 @@ internal sealed class SupportAgentManager : IDisposable
         if (settings.Class == SupportClass.Ranger && settings.RangerPetEnabled)
             OrderPetAttack(player, enemy, now);
 
-        if (combat.KeepDistance && enemy.Distance <= combat.MeleeDangerRange)
+        // War mode stays on while backing off, so the helper shoots as soon as it stops.
+        if (combat.KeepDistance)
+            KeepDistance(player, enemy, leader, settings, now);
+
+        return Attack(player, enemy, combat, now);
+    }
+
+    /// <summary>
+    /// Backs away from an enemy that got too close, unless it keeps catching up: then the helper holds its ground
+    /// for a while, because a ranged fighter that only ever retreats never gets a shot off.
+    /// </summary>
+    private void KeepDistance(PlayerMobile player, Mobile enemy, Mobile? leader, SupportAgentSave settings, long now)
+    {
+        if (enemy.Distance > settings.ActiveCombat.MeleeDangerRange)
         {
-            _status.Show(TazLang.Get("supportagent_status_backingoff"), SupportStatus.HUE_COMBAT);
-            SetWarMode(player, false);
-            MoveAwayFrom(player, enemy, combat.PreferredMinRange, now);
-            return true;
+            _backingOff = false;
+            return;
         }
 
-        if (_attackRequested != enemy.Serial || previousEnemy != enemy.Serial
-            || _world.TargetManager.LastAttack != enemy.Serial)
+        if (now < _holdGroundUntil)
+            return;
+
+        if (!_backingOff)
+        {
+            _backingOff = true;
+            if (now - _backOffWindowStart > KITE_WINDOW_MS)
+            {
+                _backOffWindowStart = now;
+                _backOffCount = 0;
+            }
+
+            if (++_backOffCount >= KITE_LIMIT)
+            {
+                _backOffCount = 0;
+                _holdGroundUntil = now + HOLD_GROUND_MS;
+                StopMoving(player);
+                _status.Show(TazLang.Get("supportagent_status_holdground"), SupportStatus.HUE_COMBAT);
+                return;
+            }
+        }
+
+        _status.Show(TazLang.Get("supportagent_status_backingoff"), SupportStatus.HUE_COMBAT);
+        MoveAwayFrom(player, enemy, leader, settings, now);
+    }
+
+    /// <summary>
+    /// Sends the attack and resends it until the server confirms. An enemy that never confirms is skipped for
+    /// <see cref="IGNORE_ENEMY_MS" />, so the helper doesn't stand idle in front of something it can't hit.
+    /// </summary>
+    /// <returns>False when the enemy was just given up on.</returns>
+    private bool Attack(PlayerMobile player, Mobile enemy, SupportCombatSettings combat, long now)
+    {
+        bool confirmed = _world.TargetManager.ConfirmedAttack == enemy.Serial;
+
+        // A new enemy, or a confirmed attack that was since dropped, starts a fresh set of tries.
+        if (_attackRequested != enemy.Serial || (_attackConfirmed && !confirmed))
         {
             _attackRequested = enemy.Serial;
             _attackAttempts = 0;
         }
 
-        if (_attackAttempts < 3 && (_attackAttempts == 0 || now - _lastAttack >= Math.Max(1000, combat.AttackIntervalMs))
-            && (_attackAttempts == 0 || _world.TargetManager.ConfirmedAttack != enemy.Serial))
+        _attackConfirmed = confirmed;
+
+        if (confirmed)
+            return true;
+
+        bool retryDue = _attackAttempts == 0 || now - _lastAttack >= Math.Max(1000, combat.AttackIntervalMs);
+
+        if (!retryDue)
+            return true;
+
+        if (_attackAttempts >= MAX_ATTACK_ATTEMPTS)
         {
-            SetWarMode(player, true);
-            if (_attackAttempts == 0)
-                _world.TargetManager.ConfirmedAttack = 0;
-            GameActions.Attack(_world, enemy.Serial);
-            Log.Debug($"Support Agent attack: 0x{enemy.Serial:X8}, attempt {_attackAttempts + 1}.");
-            _attackAttempts++;
-            _lastAttack = now;
+            Log.Debug($"Support Agent gave up on 0x{enemy.Serial:X8}: attack never confirmed.");
+            _ignoredEnemies[enemy.Serial] = now + IGNORE_ENEMY_MS;
+            _currentEnemy = 0;
+            _attackRequested = 0;
+            return false;
         }
 
+        SetWarMode(player, true);
+        if (_attackAttempts == 0)
+            _world.TargetManager.ConfirmedAttack = 0;
+        GameActions.Attack(_world, enemy.Serial);
+        Log.Debug($"Support Agent attack: 0x{enemy.Serial:X8}, attempt {_attackAttempts + 1}.");
+        _attackAttempts++;
+        _lastAttack = now;
         return true;
+    }
+
+    /// <summary>Whether <paramref name="serial" /> is being skipped; forgets it once its time is up.</summary>
+    private bool IsIgnored(uint serial, long now)
+    {
+        if (!_ignoredEnemies.TryGetValue(serial, out long until))
+            return false;
+
+        if (now < until)
+            return true;
+
+        _ignoredEnemies.Remove(serial);
+        return false;
     }
 
     private void OrderPetAttack(PlayerMobile player, Mobile enemy, long now)
@@ -687,14 +795,14 @@ internal sealed class SupportAgentManager : IDisposable
     private bool IsWaitingForAnotherHeal => BandageManager.Instance.IsWaitingForHealingSpellCursor
         || SelfHealManager.IsWaitingForCursor || _world.Party.HasPendingHealCursor;
 
-    private Mobile? FindNearestEnemy(PlayerMobile player, uint leaderSerial, SupportCombatSettings combat)
+    private Mobile? FindNearestEnemy(PlayerMobile player, uint leaderSerial, SupportCombatSettings combat, long now)
     {
         Mobile? nearest = null;
         int nearestDistance = int.MaxValue;
 
         foreach (Mobile mobile in _world.Mobiles.Values)
         {
-            if (!IsValidEnemy(mobile, player, leaderSerial, combat))
+            if (!IsValidEnemy(mobile, player, leaderSerial, combat) || IsIgnored(mobile.Serial, now))
                 continue;
 
             int distance = mobile.Distance;
@@ -724,30 +832,122 @@ internal sealed class SupportAgentManager : IDisposable
         return hostile && !FriendsListManager.Instance.IsFriend(mobile.Serial);
     }
 
-    /// <summary>Steps straight away from <paramref name="enemy" /> to about <paramref name="range" /> tiles.</summary>
-    private void MoveAwayFrom(PlayerMobile player, Mobile enemy, int range, long now)
+    /// <summary>
+    /// Walks away from <paramref name="enemy" /> until about the preferred range apart, in the direction that keeps
+    /// the helper within reach of the leader. Without that, a retreat could cross the catch-up distance and send
+    /// the helper straight back past the enemy.
+    /// </summary>
+    private void MoveAwayFrom(PlayerMobile player, Mobile enemy, Mobile? leader, SupportAgentSave settings, long now)
     {
         if (now < _nextRetreatPath || (player.Pathfinder.AutoWalking && _retreatEnemy == enemy.Serial
             && Math.Max(Math.Abs(enemy.X - _retreatX), Math.Abs(enemy.Y - _retreatY)) <= FOLLOW_REPATH_TILES))
             return;
 
-        _nextRetreatPath = now + 500;
+        _nextRetreatPath = now + RETREAT_REPATH_MS;
         _retreatEnemy = enemy.Serial;
         _retreatX = enemy.X;
         _retreatY = enemy.Y;
-        int deltaX = player.X - enemy.X;
-        int deltaY = player.Y - enemy.Y;
 
-        if (deltaX == 0 && deltaY == 0)
-            deltaX = 1;
+        bool stayNearLeader = settings.ActiveFollow.Enabled && leader != null;
+        RetreatPlan plan = new()
+        {
+            PlayerX = player.X,
+            PlayerY = player.Y,
+            EnemyX = enemy.X,
+            EnemyY = enemy.Y,
+            HasLeader = stayNearLeader,
+            LeaderX = stayNearLeader ? leader!.X : 0,
+            LeaderY = stayNearLeader ? leader!.Y : 0,
+            // One tile inside the catch-up distance, so the retreat itself never triggers a catch-up.
+            LeaderLimit = Math.Max(1, settings.ActiveFollow.MaxLeaderDistance - 1),
+            Step = Math.Max(MIN_RETREAT_STEP, settings.ActiveCombat.PreferredMinRange - enemy.Distance)
+        };
 
-        double length = Math.Sqrt(deltaX * deltaX + deltaY * deltaY);
-        int targetX = (int)Math.Round(player.X + deltaX / length * range);
-        int targetY = (int)Math.Round(player.Y + deltaY / length * range);
+        int tried = 0;
 
-        if (player.Pathfinder.WalkTo(targetX, targetY, player.Z, 1))
-            Log.Debug("Support Agent started a retreat path.");
+        for (int attempt = 0; attempt < MAX_RETREAT_TRIES; attempt++)
+        {
+            int direction = PickRetreatDirection(plan, tried);
+
+            if (direction < 0)
+                return;
+
+            tried |= 1 << direction;
+            int targetX = player.X + DIRECTION_X[direction] * plan.Step;
+            int targetY = player.Y + DIRECTION_Y[direction] * plan.Step;
+
+            if (player.Pathfinder.WalkTo(targetX, targetY, player.Z, 1))
+            {
+                Log.Debug("Support Agent started a retreat path.");
+                return;
+            }
+        }
     }
+
+    /// <summary>
+    /// Best untried compass direction that gains distance from the enemy without stepping toward it. Directions that
+    /// stay within the leader limit win: the farthest from the enemy, then the straightest away, then the nearest to
+    /// the leader. Failing that, the one nearest to the leader.
+    /// </summary>
+    /// <param name="plan">Where everyone stands and how far to go.</param>
+    /// <param name="tried">Bit per direction index already tried and found blocked.</param>
+    /// <returns>The direction index (0 = north, clockwise), or -1 when no direction gains distance (cornered).</returns>
+    internal static int PickRetreatDirection(in RetreatPlan plan, int tried)
+    {
+        int awayX = plan.PlayerX - plan.EnemyX;
+        int awayY = plan.PlayerY - plan.EnemyY;
+        int currentEnemyDistance = TileDistance(plan.PlayerX, plan.PlayerY, plan.EnemyX, plan.EnemyY);
+        int best = -1;
+        int bestRank = -1;
+
+        for (int direction = 0; direction < DIRECTION_X.Length; direction++)
+        {
+            if ((tried & (1 << direction)) != 0)
+                continue;
+
+            // Any component toward the enemy would walk past it, even when the end point is farther away.
+            int alignment = DIRECTION_X[direction] * Math.Sign(awayX) + DIRECTION_Y[direction] * Math.Sign(awayY);
+            if (alignment < 0 && (awayX != 0 || awayY != 0))
+                continue;
+
+            int x = plan.PlayerX + DIRECTION_X[direction] * plan.Step;
+            int y = plan.PlayerY + DIRECTION_Y[direction] * plan.Step;
+            int enemyDistance = TileDistance(x, y, plan.EnemyX, plan.EnemyY);
+
+            if (enemyDistance <= currentEnemyDistance)
+                continue;
+
+            int leaderDistance = plan.HasLeader ? TileDistance(x, y, plan.LeaderX, plan.LeaderY) : 0;
+            int rank = RetreatRank(direction, alignment, enemyDistance, leaderDistance, leaderDistance <= plan.LeaderLimit);
+
+            if (rank > bestRank)
+            {
+                best = direction;
+                bestRank = rank;
+            }
+        }
+
+        return best;
+    }
+
+    /// <summary>
+    /// Orders retreat options as one number, higher is better; see <see cref="PickRetreatDirection" /> for the order.
+    /// Straightness favours a straight step over a diagonal one with the same alignment.
+    /// </summary>
+    private static int RetreatRank(int direction, int alignment, int enemyDistance, int leaderDistance, bool inReach)
+    {
+        bool diagonal = DIRECTION_X[direction] != 0 && DIRECTION_Y[direction] != 0;
+        int straightness = Math.Max(0, alignment) * Math.Max(0, alignment) * (diagonal ? 1 : 2);
+        int enemyScore = Math.Min(enemyDistance, 99);
+        int leaderScore = 999 - Math.Min(leaderDistance, 999);
+
+        return inReach
+            ? 1_000_000 + enemyScore * 10_000 + straightness * 1_000 + leaderScore
+            : leaderScore * 1_000 + enemyScore * 10 + straightness;
+    }
+
+    /// <summary>UO tile distance: the larger of the two axis gaps.</summary>
+    private static int TileDistance(int x1, int y1, int x2, int y2) => Math.Max(Math.Abs(x1 - x2), Math.Abs(y1 - y2));
 
     /// <summary>
     /// Walks toward the leader. A walk already under way is redirected once the leader has moved on from where it
@@ -828,6 +1028,10 @@ internal sealed class SupportAgentManager : IDisposable
         _followRequested = false;
         _healRequested = false;
         _blessRequested = false;
+        _ignoredEnemies.Clear();
+        _backingOff = false;
+        _backOffCount = 0;
+        _holdGroundUntil = 0;
         _castUntil = 0;
         _abilityReadyAt = 0;
         _wasEnabled = false;
@@ -916,19 +1120,70 @@ internal sealed class SupportAgentManager : IDisposable
         if (settings.LeaderSerial == 0 || e.Parent.Serial != settings.LeaderSerial)
             return;
 
-        if (!string.IsNullOrWhiteSpace(settings.Commands.FollowCommand) && e.Text.ContainsIgnoreCase(settings.Commands.FollowCommand))
+        string? helperName = _world.Player?.Name;
+        SupportCommandSettings commands = settings.Commands;
+
+        if (IsCommand(e.Text, commands.FollowCommand, helperName))
         {
             _followRequested = true;
             return;
         }
 
-        if (SupportClassPresets.CanUseRole(settings.Class, SupportRole.Bless)
-            && !string.IsNullOrWhiteSpace(settings.Commands.BlessCommand) && e.Text.ContainsIgnoreCase(settings.Commands.BlessCommand))
+        if (SupportClassPresets.CanUseRole(settings.Class, SupportRole.Bless) && IsCommand(e.Text, commands.BlessCommand, helperName))
             _blessRequested = true;
-        else if (SupportClassPresets.CanUseRole(settings.Class, SupportRole.Heal)
-            && !string.IsNullOrWhiteSpace(settings.Commands.HealCommand) && e.Text.ContainsIgnoreCase(settings.Commands.HealCommand))
+        else if (SupportClassPresets.CanUseRole(settings.Class, SupportRole.Heal) && IsCommand(e.Text, commands.HealCommand, helperName))
             _healRequested = true;
     }
 
+    /// <summary>
+    /// Whether <paramref name="text" /> starts with <paramref name="command" />, optionally addressed by the
+    /// helper's name first ("Bob, heal me"). Matching anywhere in the sentence would also fire on pet orders such
+    /// as "all follow me", or on "don't heal me".
+    /// </summary>
+    /// <param name="text">What the leader said.</param>
+    /// <param name="command">The configured phrase.</param>
+    /// <param name="helperName">This helper's name, accepted as a prefix; null or empty for none.</param>
+    /// <returns>True when the sentence is the command.</returns>
+    internal static bool IsCommand(string text, string command, string? helperName)
+    {
+        ReadOnlySpan<char> phrase = command.AsSpan().Trim();
+
+        if (phrase.IsEmpty)
+            return false;
+
+        ReadOnlySpan<char> spoken = text.AsSpan().Trim();
+
+        if (!string.IsNullOrWhiteSpace(helperName) && StartsWithWords(spoken, helperName.AsSpan().Trim()))
+            spoken = spoken[helperName.Trim().Length..].TrimStart(" ,:".AsSpan());
+
+        return StartsWithWords(spoken, phrase);
+    }
+
+    /// <summary>Case-insensitive prefix match that ends on a word boundary, so "heal me" doesn't match "heal meat".</summary>
+    private static bool StartsWithWords(ReadOnlySpan<char> text, ReadOnlySpan<char> words) =>
+        text.StartsWith(words, StringComparison.OrdinalIgnoreCase)
+        && (text.Length == words.Length || !char.IsLetterOrDigit(text[words.Length]));
+
     #endregion
+}
+
+/// <summary>Tile positions and limits for one retreat-direction choice.</summary>
+internal readonly struct RetreatPlan
+{
+    public int PlayerX { get; init; }
+    public int PlayerY { get; init; }
+    public int EnemyX { get; init; }
+    public int EnemyY { get; init; }
+
+    /// <summary>Whether to stay near the leader; false when following is off or there is no leader.</summary>
+    public bool HasLeader { get; init; }
+
+    public int LeaderX { get; init; }
+    public int LeaderY { get; init; }
+
+    /// <summary>Farthest the helper may end up from the leader, in tiles.</summary>
+    public int LeaderLimit { get; init; }
+
+    /// <summary>Tiles to walk.</summary>
+    public int Step { get; init; }
 }
