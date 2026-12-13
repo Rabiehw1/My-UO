@@ -319,7 +319,8 @@ internal sealed class SupportAgentManager : IDisposable
         {
             BuildGroup(player, leader, settings);
             if (TryCure(player, classSettings, leader, now) || TryHeal(player, settings, classSettings, leader, now)
-                || TryBuff(player, classSettings, leader, now) || TryRefresh(player, classSettings, leader, now))
+                || TryBuff(player, classSettings, leader, now) || TryRefresh(player, classSettings, leader, now)
+                || TryUseRole(classSettings, SupportRole.AreaAttack, player, leader, null, now))
                 return;
         }
 
@@ -664,6 +665,10 @@ internal sealed class SupportAgentManager : IDisposable
                 continue;
             }
 
+            // Checked after the cooldown so the mobile scan only runs when the attack is ready.
+            if (ability.Role == SupportRole.AreaAttack && !HasHostileWithin(player, ability.Range, now))
+                continue;
+
             // Still active according to the shard's buff icon: casting again would waste the turn.
             if (ability.ActiveBuff is { } buff && player.IsBuffIconExists(buff))
                 continue;
@@ -956,13 +961,32 @@ internal sealed class SupportAgentManager : IDisposable
         return nearest;
     }
 
-    /// <summary>Gray or red, alive, in range, not human-bodied, and not the leader, the helper or a friend.</summary>
-    private static bool IsValidEnemy(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat)
+    /// <summary>Whether any enemy the helper would fight is within <paramref name="range" /> tiles.</summary>
+    private bool HasHostileWithin(PlayerMobile player, int range, long now)
+    {
+        SupportAgentSave settings = Settings;
+
+        foreach (Mobile mobile in _world.Mobiles.Values)
+        {
+            if (mobile.Distance <= range && !IsIgnored(mobile.Serial, now)
+                && IsHostile(mobile, player, settings.LeaderSerial, settings.ActiveCombat))
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>A hostile (see <see cref="IsHostile" />) within the attack range.</summary>
+    private static bool IsValidEnemy(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat) =>
+        mobile.Distance <= combat.AttackRange && IsHostile(mobile, player, leaderSerial, combat);
+
+    /// <summary>Gray or red, alive, not human-bodied, and not the leader, the helper, a pet or a friend.</summary>
+    private static bool IsHostile(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat)
     {
         if (mobile.IsDestroyed || mobile.IsDead || mobile.IsRenamable || mobile == player || mobile.Serial == leaderSerial)
             return false;
 
-        if (mobile.IsHuman || mobile.Distance > combat.AttackRange)
+        if (mobile.IsHuman)
             return false;
 
         bool hostile = (combat.AttackGray && mobile.NotorietyFlag == NotorietyFlag.Gray)
@@ -1214,6 +1238,9 @@ internal sealed class SupportAgentManager : IDisposable
                 break;
             case SupportRole.Hide:
                 _status.Show(TazLang.Get("supportagent_status_hiding"), SupportStatus.HUE_BUFF);
+                break;
+            case SupportRole.AreaAttack:
+                _status.Show(ability.DisplayName, SupportStatus.HUE_COMBAT);
                 break;
             case SupportRole.LowHealth:
                 _status.Show(ability.DisplayName, SupportStatus.HUE_GOOD);

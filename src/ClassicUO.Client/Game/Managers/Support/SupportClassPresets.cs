@@ -68,6 +68,17 @@ internal static class SupportClassPresets
 
     /// <summary>Wait between Hiding attempts.</summary>
     private const int HIDE_RETRY_MS = 5000;
+
+    /// <summary>Deadly Sure Strike Shurikens: poisons everything around the thief, used from the backpack.</summary>
+    private const ushort SHURIKEN_GRAPHIC = 0x27AC;
+
+    private const ushort SHURIKEN_HUE = 0x0491;
+
+    /// <summary>The shard's wait between shuriken throws.</summary>
+    private const int SHURIKEN_COOLDOWN_MS = 45_000;
+
+    /// <summary>The shard's reach is 3 tiles per Thief level; this is level 6.</summary>
+    private const int SHURIKEN_RANGE = 18;
     private const int POTION_COOLDOWN_MS = 10000;
 
     /// <summary>Time the helper stands still after using Meditation, for the shard to reply.</summary>
@@ -102,7 +113,7 @@ internal static class SupportClassPresets
     {
         SupportClass.Bard => role == SupportRole.Heal,
         SupportClass.Ranger => false,
-        SupportClass.Thief => role is SupportRole.LowHealth or SupportRole.Hide,
+        SupportClass.Thief => role is SupportRole.LowHealth or SupportRole.Hide or SupportRole.AreaAttack,
         _ => true
     };
 
@@ -265,6 +276,19 @@ internal static class SupportClassPresets
             CastTimeMs = HIDE_REPLY_MS,
             RecoveryMs = 250,
             CooldownMs = HIDE_RETRY_MS
+        },
+        new()
+        {
+            Id = "thief.shuriken",
+            Name = "Shurikens",
+            Role = SupportRole.AreaAttack,
+            Action = SupportActionType.UseItem,
+            Target = SupportTargetMode.None,
+            ItemGraphic = SHURIKEN_GRAPHIC,
+            ItemHue = SHURIKEN_HUE,
+            Range = SHURIKEN_RANGE,
+            RecoveryMs = 500,
+            CooldownMs = SHURIKEN_COOLDOWN_MS
         }
     ];
 

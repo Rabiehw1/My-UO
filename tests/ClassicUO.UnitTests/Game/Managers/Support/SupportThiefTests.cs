@@ -35,4 +35,15 @@ public class SupportThiefTests
         Assert.False(SupportClassPresets.CanUseRole(SupportClass.Thief, SupportRole.Cure));
         Assert.True(SupportClassPresets.CanAttack(SupportClass.Thief));
     }
+
+    [Fact]
+    public void ThiefThrowsShurikensEvery45SecondsAtLevelSixRange()
+    {
+        SupportAbility shuriken = SupportClassPresets.Create(SupportClass.Thief).Find(a => a.Role == SupportRole.AreaAttack)!;
+
+        Assert.Equal(SupportActionType.UseItem, shuriken.Action);
+        Assert.Equal(0x27AC, shuriken.ItemGraphic);
+        Assert.Equal(45_000, shuriken.CooldownMs);
+        Assert.Equal(18, shuriken.Range);
+    }
 }

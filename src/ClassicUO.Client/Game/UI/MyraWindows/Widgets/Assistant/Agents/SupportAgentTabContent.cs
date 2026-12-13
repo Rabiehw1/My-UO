@@ -374,6 +374,13 @@ internal static class SupportAgentTabContent
                 panel.Widgets.Add(threshold);
             }
 
+            if (ability.Role == SupportRole.AreaAttack)
+            {
+                var range = Row();
+                range.Widgets.Add(Number(TazLang.Get("supportagent_area_range"), ability.Range, v => ability.Range = Math.Clamp(v, 1, 24)));
+                panel.Widgets.Add(range);
+            }
+
             var timing = Row();
             timing.Widgets.Add(Number(TazLang.Get("supportagent_casttime"), ability.CastTimeMs, v => ability.CastTimeMs = Math.Max(0, v)));
             timing.Widgets.Add(Number(TazLang.Get("supportagent_recovery"), ability.RecoveryMs, v => ability.RecoveryMs = Math.Max(0, v)));

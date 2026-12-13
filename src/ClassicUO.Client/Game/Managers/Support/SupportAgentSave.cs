@@ -53,7 +53,10 @@ public enum SupportRole
     LowHealth,
 
     /// <summary>Used while the helper is saving itself, once no enemy is close enough to stop it.</summary>
-    Hide
+    Hide,
+
+    /// <summary>An area attack, used whenever a hostile creature is within the ability's <see cref="SupportAbility.Range" />.</summary>
+    AreaAttack
 }
 
 /// <summary>How an ability is performed.</summary>
@@ -160,6 +163,9 @@ public sealed class SupportAbility
     /// <summary>Mana or stamina % at or below which a <see cref="SupportRole.LowMana" /> or
     /// <see cref="SupportRole.LowStamina" /> ability is used.</summary>
     public int ThresholdPercent { get; set; } = SupportClassPresets.DEFAULT_REFRESH_PERCENT;
+
+    /// <summary>Tiles within which a hostile creature triggers a <see cref="SupportRole.AreaAttack" /> ability.</summary>
+    public int Range { get; set; }
 
     /// <returns>A copy safe to edit without touching the original.</returns>
     public SupportAbility Clone() => (SupportAbility)MemberwiseClone();
