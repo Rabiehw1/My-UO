@@ -29,6 +29,8 @@ internal sealed class SupportAbilityRunner
 
     private readonly World _world;
     private readonly Dictionary<string, long> _lastUsed = new();
+    // Picked items the client has shown this session; one of these vanishing means it was used up.
+    private readonly HashSet<uint> _seenItems = new();
     private readonly PendingGumpButton _pendingGump;
     private uint _targetSerial;
     private long _targetExpiry;
@@ -107,6 +109,8 @@ internal sealed class SupportAbilityRunner
                                                 && !ShardSpellCaster.Instance.IsCasting,
             SupportActionType.Bandage => player.FindBandage(ProfileBandageGraphic()) != null,
             SupportActionType.Say => !string.IsNullOrWhiteSpace(ability.Text),
+            // The shard refuses these outright; see SupportMeditation for the rest.
+            SupportActionType.Meditate => !player.InWarMode && !player.IsPoisoned && player.Mana < player.ManaMax,
             _ => false
         };
     }
@@ -130,6 +134,7 @@ internal sealed class SupportAbilityRunner
             SupportActionType.UseItem => UseItem(ability, targetSerial),
             SupportActionType.Bandage => targetSerial != 0 && GameActions.UseBandageOnTarget(_world, targetSerial, TARGET_CURSOR_GRACE_MS),
             SupportActionType.Say => Say(ability),
+            SupportActionType.Meditate => Meditate(),
             _ => false
         };
 
@@ -286,22 +291,32 @@ internal sealed class SupportAbilityRunner
     }
 
     /// <summary>
-    /// For an item given by graphic and hue but not picked yet (e.g. Nagash's staff), looks in the helper's hands
-    /// and backpack. A match is remembered by serial, so it is used directly from then on.
-    /// </summary>
-    /// <summary>
     /// The remembered item, or another of the same graphic and hue once it is gone (a used-up potion stack). A
-    /// remembered serial the client simply hasn't seen yet (inside an unopened bag) is still used as is.
+    /// remembered serial the client hasn't shown yet this session (inside an unopened bag) is still used as is; one
+    /// it has shown and then lost was used up, so it no longer counts.
     /// </summary>
     private bool HasItemToUse(SupportAbility ability, PlayerMobile player)
     {
-        if (ability.ItemSerial != 0 && _world.Items.Get(ability.ItemSerial) is { IsDestroyed: false })
-            return true;
+        if (ability.ItemSerial != 0)
+        {
+            if (_world.Items.Get(ability.ItemSerial) is { IsDestroyed: false })
+            {
+                _seenItems.Add(ability.ItemSerial);
+                return true;
+            }
+
+            if (_seenItems.Remove(ability.ItemSerial))
+                ability.ItemSerial = 0;
+        }
 
         return TryFindItemByGraphicAndHue(ability, player) || ability.ItemSerial != 0;
     }
 
-    private static bool TryFindItemByGraphicAndHue(SupportAbility ability, PlayerMobile player)
+    /// <summary>
+    /// For an item given by graphic and hue (a potion, Nagash's staff), looks in the helper's hands and backpack. A
+    /// match is remembered by serial, so it is used directly from then on.
+    /// </summary>
+    private bool TryFindItemByGraphicAndHue(SupportAbility ability, PlayerMobile player)
     {
         if (ability.ItemGraphic == 0)
             return false;
@@ -312,6 +327,13 @@ internal sealed class SupportAbilityRunner
             return false;
 
         ability.ItemSerial = item.Serial;
+        _seenItems.Add(item.Serial);
+        return true;
+    }
+
+    private static bool Meditate()
+    {
+        GameActions.UseSkill(SupportMeditation.SKILL_ID);
         return true;
     }
 

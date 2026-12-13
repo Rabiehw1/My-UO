@@ -65,7 +65,10 @@ public enum SupportActionType
     Say,
 
     /// <summary>Cast a spell from a Zulu Hotel spell book (Earth, Holy, ...) picked in Spell Books.</summary>
-    CastShardSpell
+    CastShardSpell,
+
+    /// <summary>Use the Meditation skill and hold still while the trance lasts.</summary>
+    Meditate
 }
 
 /// <summary>Who an ability is aimed at.</summary>

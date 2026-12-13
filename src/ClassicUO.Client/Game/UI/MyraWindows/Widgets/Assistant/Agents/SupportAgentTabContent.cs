@@ -352,8 +352,9 @@ internal static class SupportAgentTabContent
                 continue;
 
             var row = Row();
-            string tooltip = settings.Class == SupportClass.Bard
-                ? TazLang.Get("supportagent_bard_songbook_tip") : RoleText(ability.Role);
+            string tooltip = settings.Class == SupportClass.Bard ? TazLang.Get("supportagent_bard_songbook_tip")
+                : ability.Action == SupportActionType.Meditate ? TazLang.Get("supportagent_meditate_tip")
+                : RoleText(ability.Role);
             row.Widgets.Add(MyraCheckButton.CreateWithCallback(ability.Enabled, v => ability.Enabled = v, ability.DisplayName, tooltip));
             if (settings.Class != SupportClass.Bard)
                 row.Widgets.Add(BuildAbilitySource(ability, settings, interaction, refresh));
@@ -363,7 +364,7 @@ internal static class SupportAgentTabContent
             {
                 var threshold = Row();
                 threshold.Widgets.Add(Number(
-                    TazLang.Get(ability.Role == SupportRole.LowMana ? "supportagent_refresh_mana" : "supportagent_refresh_stamina"),
+                    TazLang.Get(ThresholdLabelKey(ability)),
                     ability.ThresholdPercent,
                     v => ability.ThresholdPercent = Math.Clamp(v, 1, 99)
                 ));
@@ -472,6 +473,11 @@ internal static class SupportAgentTabContent
         settings.LeaderSerial == 0
             ? TazLang.Get("supportagent_leader_none")
             : TazLang.Get("supportagent_leader", [settings.LeaderName, HEX_PREFIX + settings.LeaderSerial.ToString("X8")]);
+
+    private static string ThresholdLabelKey(SupportAbility ability) =>
+        ability.Action == SupportActionType.Meditate ? "supportagent_meditate_at"
+        : ability.Role == SupportRole.LowMana ? "supportagent_refresh_mana"
+        : "supportagent_refresh_stamina";
 
     private static string RoleText(SupportRole role) => TazLang.Get("supportagent_role_" + role.ToString().ToLowerInvariant());
 

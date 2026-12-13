@@ -89,6 +89,7 @@ internal sealed class SupportAgentManager : IDisposable
     private readonly SupportStatus _status;
     private readonly List<Mobile> _group = new();
     private readonly RangerPetOrder _petOrder = new();
+    private readonly SupportMeditation _meditation = new();
     // Enemies whose attacks were never confirmed, with when they may be tried again.
     private readonly Dictionary<uint, long> _ignoredEnemies = new();
 
@@ -140,6 +141,7 @@ internal sealed class SupportAgentManager : IDisposable
         _status = new SupportStatus(_world, () => Settings.ShowStatusOverhead);
         _runner = new SupportAbilityRunner(_world, name => _status.Problem("nogump:" + name, TazLang.Get("supportagent_status_nogump", [name])));
         EventSink.MessageReceived += OnMessageReceived;
+        EventSink.RawMessageReceived += OnRawMessageReceived;
     }
 
     #endregion
@@ -268,6 +270,7 @@ internal sealed class SupportAgentManager : IDisposable
     public void Dispose()
     {
         EventSink.MessageReceived -= OnMessageReceived;
+        EventSink.RawMessageReceived -= OnRawMessageReceived;
         _settings?.Save();
         Instance = null!;
     }
@@ -315,6 +318,9 @@ internal sealed class SupportAgentManager : IDisposable
             return;
         }
 
+        if (HoldMeditation(player, settings, leader, canAttack, now))
+            return;
+
         if (leader != null && (now < _followOverrideUntil || leader.Distance > settings.ActiveFollow.MaxLeaderDistance))
         {
             _currentEnemy = 0;
@@ -331,6 +337,28 @@ internal sealed class SupportAgentManager : IDisposable
 
         if (leader != null)
             FollowLeader(player, leader, settings);
+    }
+
+    /// <summary>
+    /// Keeps the helper still while it meditates, since any step ends the trance. Catching up with the leader, an
+    /// enemy in range or a "follow me" still win; the move or war mode they bring ends the trance on the shard.
+    /// </summary>
+    /// <returns>True when the helper is holding still for its trance this tick.</returns>
+    private bool HoldMeditation(PlayerMobile player, SupportAgentSave settings, Mobile? leader, bool canAttack, long now)
+    {
+        if (!_meditation.IsActive(now) || now < _followOverrideUntil)
+            return false;
+
+        if (leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance)
+            return false;
+
+        if (canAttack && settings.ActiveCombat.Enabled && FindNearestEnemy(player, settings.LeaderSerial, settings.ActiveCombat, now) != null)
+            return false;
+
+        StopMoving(player);
+        SetWarMode(player, false);
+        _currentEnemy = 0;
+        return true;
     }
 
     /// <returns>True when the helper is saving itself this tick.</returns>
@@ -533,6 +561,8 @@ internal sealed class SupportAgentManager : IDisposable
             return false;
 
         bool waitingForSkinCursor = AutoSkinningManager.Instance.IsWaitingForCursor;
+        // An earlier ability that is only cooling down (a potion between drinks) is still the better choice.
+        bool earlierCoolingDown = false;
         foreach (SupportAbility ability in classSettings.Abilities)
         {
             if (!ability.Enabled || ability.Role != role || !IsBelowThreshold(ability, player))
@@ -543,8 +573,14 @@ internal sealed class SupportAgentManager : IDisposable
                 || GameActions.UsesBandageTargetCursor(ProfileManager.CurrentProfile, Client.Game.UO.Version)))
                 continue;
 
-            if (!_runner.IsOffCooldown(ability, now))
+            if (ability.Action == SupportActionType.Meditate && (earlierCoolingDown || !CanStartMeditation(player, now)))
                 continue;
+
+            if (!_runner.IsOffCooldown(ability, now))
+            {
+                earlierCoolingDown = true;
+                continue;
+            }
 
             // Still active according to the shard's buff icon: casting again would waste the turn.
             if (ability.ActiveBuff is { } buff && player.IsBuffIconExists(buff))
@@ -572,6 +608,20 @@ internal sealed class SupportAgentManager : IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Whether a trance could start and last: none running, the shard's wait is over and no enemy is close enough
+    /// to pull the helper into a fight straight away.
+    /// </summary>
+    private bool CanStartMeditation(PlayerMobile player, long now)
+    {
+        if (!_meditation.CanStart(now))
+            return false;
+
+        SupportAgentSave settings = Settings;
+        return !SupportClassPresets.CanAttack(settings.Class) || !settings.ActiveCombat.Enabled
+            || FindNearestEnemy(player, settings.LeaderSerial, settings.ActiveCombat, now) == null;
     }
 
     /// <summary>Drinks a mana or stamina potion when the helper's own bar is low; mana first.</summary>
@@ -1029,6 +1079,7 @@ internal sealed class SupportAgentManager : IDisposable
         _healRequested = false;
         _blessRequested = false;
         _ignoredEnemies.Clear();
+        _meditation.Reset();
         _backingOff = false;
         _backOffCount = 0;
         _holdGroundUntil = 0;
@@ -1065,6 +1116,9 @@ internal sealed class SupportAgentManager : IDisposable
             case SupportRole.Bless:
                 _status.Show(TazLang.Get("supportagent_status_blessing", [name]), SupportStatus.HUE_BUFF);
                 break;
+            case SupportRole.LowMana when ability.Action == SupportActionType.Meditate:
+                _status.Show(TazLang.Get("supportagent_status_meditating"), SupportStatus.HUE_BUFF);
+                break;
             case SupportRole.LowMana:
             case SupportRole.LowStamina:
                 _status.Show(ability.DisplayName, SupportStatus.HUE_BUFF);
@@ -1077,6 +1131,10 @@ internal sealed class SupportAgentManager : IDisposable
     {
         switch (ability.Action)
         {
+            // An item looked up by graphic (a potion) is used up, not unpicked.
+            case SupportActionType.UseItem when ability.ItemGraphic != 0:
+                _status.Problem("item:" + ability.Id, TazLang.Get("supportagent_status_outof", [ability.DisplayName]));
+                break;
             case SupportActionType.UseItem:
             case SupportActionType.UseItemAndGumpButton:
                 _status.Problem("item:" + ability.Id, TazLang.Get("supportagent_status_noitem", [ability.DisplayName]));
@@ -1108,6 +1166,19 @@ internal sealed class SupportAgentManager : IDisposable
 
     private static int HealthPercent(Mobile mobile) =>
         mobile.HitsMax == 0 ? 100 : mobile.Hits * 100 / mobile.HitsMax;
+
+    /// <summary>
+    /// Reads the shard's replies to Meditation, which come as system messages with no speaker. Uses the raw event so
+    /// a journal filter hiding those lines can't leave the helper thinking it is still meditating.
+    /// </summary>
+    private void OnRawMessageReceived(object? sender, MessageEventArgs e)
+    {
+        if (e.Parent != null || string.IsNullOrEmpty(e.Text) || _settings is not { Enabled: true })
+            return;
+
+        if (_meditation.OnSystemMessage(e.Text, Time.Ticks) is { } refusal)
+            _status.Problem("meditate", TazLang.Get("supportagent_status_cantmeditate", [refusal]));
+    }
 
     /// <summary>Picks up "follow me" / "heal me" said by the leader.</summary>
     private void OnMessageReceived(object? sender, MessageEventArgs e)

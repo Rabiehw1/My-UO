@@ -45,6 +45,12 @@ internal static class SupportClassPresets
     private const ushort STAMINA_REFRESH_HUE = 0;
     private const int POTION_COOLDOWN_MS = 10000;
 
+    /// <summary>Time the helper stands still after using Meditation, for the shard to reply.</summary>
+    private const int MEDITATE_REPLY_MS = 1500;
+
+    /// <summary>Wait after a failed meditation attempt; a successful one is throttled by the shard's own messages.</summary>
+    private const int MEDITATE_RETRY_MS = 5000;
+
     private const int ANGELIC_AURA_INDEX = 3;
     private const int NATURES_TOUCH_INDEX = 7;
     internal const int SONG_OF_LIFE_INDEX = 6;
@@ -196,7 +202,10 @@ internal static class SupportClassPresets
     [
         MagerySpell("mysticarcher.cure", "Cure", HealthBarQuickActions.MageryCure, SupportRole.Cure, 1250),
         BookHeal("mysticarcher.naturestouch", "Nature's Touch", ShardSpellBook.Earth, NATURES_TOUCH_INDEX, SupportTargetMode.Patient, 2000, 750),
-        MagerySpell("mysticarcher.greaterheal", "Greater Heal", HealthBarQuickActions.MageryGreaterHeal, SupportRole.Heal, 1750)
+        MagerySpell("mysticarcher.greaterheal", "Greater Heal", HealthBarQuickActions.MageryGreaterHeal, SupportRole.Heal, 1750),
+        // Listed after the potion: the helper only meditates when it has no mana potion left.
+        ManaRefresh("mysticarcher.manarefresh"),
+        Meditate("mysticarcher.meditate")
     ];
 
     private static List<SupportAbility> CreateBladeSinger() =>
@@ -219,6 +228,19 @@ internal static class SupportClassPresets
 
     private static SupportAbility StaminaRefresh(string id) =>
         Potion(id, "Stamina refresh potion", SupportRole.LowStamina, STAMINA_REFRESH_GRAPHIC, STAMINA_REFRESH_HUE);
+
+    /// <summary>Waits out the skill's reply; a failed attempt may retry after the cooldown.</summary>
+    private static SupportAbility Meditate(string id) => new()
+    {
+        Id = id,
+        Name = "Meditate",
+        Role = SupportRole.LowMana,
+        Action = SupportActionType.Meditate,
+        Target = SupportTargetMode.None,
+        CastTimeMs = MEDITATE_REPLY_MS,
+        RecoveryMs = 500,
+        CooldownMs = MEDITATE_RETRY_MS
+    };
 
     private static SupportAbility Potion(string id, string name, SupportRole role, ushort graphic, ushort hue) => new()
     {
