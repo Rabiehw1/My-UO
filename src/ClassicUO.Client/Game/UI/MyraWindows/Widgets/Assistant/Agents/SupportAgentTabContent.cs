@@ -106,7 +106,7 @@ internal static class SupportAgentTabContent
             }
 
             if (SupportClassPresets.CanAttack(settings.Class))
-                actions.Widgets.Add(BuildCombatSection(settings.ActiveCombat));
+                actions.Widgets.Add(BuildCombatSection(settings));
 
             var positioning = new VerticalStackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Top };
             positioning.Widgets.Add(BuildFollowSection(settings.ActiveFollow));
@@ -299,8 +299,10 @@ internal static class SupportAgentTabContent
         return new VisualContainer(new VisualContainerProps { LabelText = TazLang.Get("supportagent_following") }, row);
     }
 
-    private static Widget BuildCombatSection(SupportCombatSettings combat)
+    private static Widget BuildCombatSection(SupportAgentSave settings)
     {
+        SupportCombatSettings combat = settings.ActiveCombat;
+        SupportClassSettings selected = settings.GetClassSettings(settings.Class);
         var mainRow = Row();
         mainRow.Widgets.Add(MyraCheckButton.CreateWithCallback(combat.Enabled, v => combat.Enabled = v, TazLang.Get("supportagent_combat_enable")));
         mainRow.Widgets.Add(Number(TazLang.Get("supportagent_attackrange"), combat.AttackRange, v => combat.AttackRange = Math.Max(1, v)));
@@ -318,7 +320,19 @@ internal static class SupportAgentTabContent
         rangedRow.Widgets.Add(Number(TazLang.Get("supportagent_meleedanger"), combat.MeleeDangerRange, v => combat.MeleeDangerRange = Math.Max(1, v)));
         rangedRow.Widgets.Add(Number(TazLang.Get("supportagent_backoffrange"), combat.PreferredMinRange, v => combat.PreferredMinRange = Math.Max(1, v)));
 
-        return new VisualContainer(new VisualContainerProps { LabelText = TazLang.Get("supportagent_combat") }, mainRow, rangedRow);
+        var switchRow = Row();
+        switchRow.Widgets.Add(MyraCheckButton.CreateWithCallback(
+            selected.SwitchWeaponOnTargetChange,
+            enabled =>
+            {
+                selected.SwitchWeaponOnTargetChange = enabled;
+                settings.Save();
+            },
+            TazLang.Get("supportagent_switchweapon"),
+            TazLang.Get("supportagent_switchweapon_tooltip")
+        ));
+
+        return new VisualContainer(new VisualContainerProps { LabelText = TazLang.Get("supportagent_combat") }, mainRow, rangedRow, switchRow);
     }
 
     private static Widget BuildCommandsSection(SupportAgentSave settings, bool canUseAbilities)

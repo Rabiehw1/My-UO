@@ -174,6 +174,7 @@ public sealed class SupportAbility
 /// <summary>The abilities chosen for one class; every class keeps its own list.</summary>
 public sealed class SupportClassSettings
 {
+    public bool SwitchWeaponOnTargetChange { get; set; }
     public SupportClass Class { get; set; }
     public List<SupportAbility> Abilities { get; set; } = new();
 

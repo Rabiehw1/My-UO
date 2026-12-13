@@ -29,6 +29,34 @@ public sealed class SupportAgentSaveTests
     }
 
     [Fact]
+    public void WeaponSwitchIsOptInAndSavedSeparatelyEvenForClassesSharingCombat()
+    {
+        var save = new SupportAgentSave();
+        Assert.False(save.GetClassSettings(SupportClass.Warrior).SwitchWeaponOnTargetChange);
+        save.GetClassSettings(SupportClass.Warrior).SwitchWeaponOnTargetChange = true;
+        string json = JsonSerializer.Serialize(save, SupportAgentJsonContext.Default.SupportAgentSave);
+        var loaded = JsonSerializer.Deserialize(json, SupportAgentJsonContext.Default.SupportAgentSave)!;
+        Assert.True(loaded.GetClassSettings(SupportClass.Warrior).SwitchWeaponOnTargetChange);
+        Assert.False(loaded.GetClassSettings(SupportClass.Mage).SwitchWeaponOnTargetChange);
+    }
+
+    [Fact]
+    public void WeaponSwitchRetriesOnlyWhileBusyAndRearmsForDifferentTargets()
+    {
+        var state = new SupportWeaponSwitch();
+        Assert.False(state.ShouldSwitch(1, false));
+        Assert.True(state.ShouldSwitch(2, true));
+        Assert.True(state.ShouldSwitch(2, true));
+        state.MarkHandled();
+        Assert.False(state.ShouldSwitch(2, true));
+        Assert.True(state.ShouldSwitch(3, true));
+        state.MarkHandled();
+        Assert.True(state.ShouldSwitch(2, true));
+        Assert.False(state.ShouldSwitch(2, false));
+        Assert.False(state.ShouldSwitch(2, true));
+    }
+
+    [Fact]
     public void RangerPreset_RemovesSavedSpellsAndKeepsCombatSettings()
     {
         var save = new SupportAgentSave { Class = SupportClass.Ranger, PresetVersion = SupportClassPresets.PRESET_VERSION };

@@ -31,17 +31,31 @@ internal sealed class WeaponSwitchManager
 
     public WeaponSwitchSettings Settings => _settings ??= WeaponSwitchSettings.Load();
 
-    public void Start(World world)
+    public void Start(World world) => Start(world, world.TargetManager.LastAttack, allowAlternate: true);
+
+    // Support already knows its new target before the shard acknowledges the attack.
+    // Retry only temporary contention. Invalid loadouts should report once per target.
+    internal bool TryStartForSupport(World world, uint target)
+    {
+        if (HotKeys.GloballyDisabled || HotKeys.Get(HotKeyRegistrar.WeaponSwitchId)?.Enabled != true)
+            return true;
+        if (_request != null || Client.Game.UO.GameCursor.ItemHold.Enabled || world.Player?.Backpack == null)
+            return false;
+
+        Start(world, target, allowAlternate: false);
+        return true;
+    }
+
+    private void Start(World world, uint target, bool allowAlternate)
     {
         if (_request != null || world.Player is not { IsDead: false, Backpack: Item backpack } player
             || Client.Game.UO.GameCursor.ItemHold.Enabled)
             return;
 
-        uint target = world.TargetManager.LastAttack;
         Mobile? mobile = world.Mobiles.Get(target) is { IsDestroyed: false, IsDead: false } livingTarget ? livingTarget : null;
         var monster = mobile != null ? Settings.FindMonster(mobile.Graphic, mobile.Hue) : null;
         var assignment = monster != null ? Settings.GetAssignment(monster) : new(Settings.DefaultLoadout, null);
-        bool alternate = assignment.Alternate.HasValue && _lastSwitch == (target, false);
+        bool alternate = allowAlternate && assignment.Alternate.HasValue && _lastSwitch == (target, false);
         WeaponLoadout loadout = alternate ? assignment.Alternate.GetValueOrDefault() : assignment.Primary;
         WeaponSet set = Settings.GetSet(loadout);
         string loadoutName = Settings.GetLoadoutLabel(loadout);

@@ -116,6 +116,7 @@ internal sealed class SupportAgentManager : IDisposable
     private int _followTargetY;
     private long _lastAttack;
     private SupportAttackRequest _attackRequest;
+    private SupportWeaponSwitch _weaponSwitch;
     private int _attackAttempts;
     private bool _attackConfirmed;
     // Kiting: a back-off episode starts when an enemy reaches the helper after it had made a gap.
@@ -223,6 +224,7 @@ internal sealed class SupportAgentManager : IDisposable
     public void SetClass(SupportClass supportClass)
     {
         Settings.Class = supportClass;
+        _weaponSwitch = default;
         _attackRequest = default;
         _runner.Reset();
         _healRequested = _blessRequested = false;
@@ -548,7 +550,8 @@ internal sealed class SupportAgentManager : IDisposable
             _lastAttack = 0;
             SetWarMode(player, false);
             _followOverrideUntil = now + settings.Commands.FollowOverrideMs;
-            _status.Show(TazLang.Get("supportagent_status_following"), SupportStatus.HUE_INFO);
+            GameActions.Say(TazLang.Get(!settings.ActiveFollow.Enabled ? "supportagent_follow_disabled"
+                : leader == null ? "supportagent_status_noleader" : "supportagent_status_following"));
         }
 
         if (_blessRequested && now >= _abilityReadyAt)
@@ -558,9 +561,14 @@ internal sealed class SupportAgentManager : IDisposable
             long remaining = BlessCooldownRemaining(classSettings, now);
 
             if (remaining > 0)
-                _status.Show(TazLang.Get("supportagent_status_blesscooldown", [FormatDuration(remaining)]), SupportStatus.HUE_INFO);
+                GameActions.Say(TazLang.Get("supportagent_status_blesscooldown", [FormatDuration(remaining)]));
             else if (TryUseRole(classSettings, SupportRole.Bless, player, leader, leader ?? player, now))
+            {
+                GameActions.Say(TazLang.Get("supportagent_blessing_now"));
                 return true;
+            }
+            else if (HasEnabledAbility(classSettings, SupportRole.Bless))
+                GameActions.Say(TazLang.Get("supportagent_bless_unavailable"));
         }
 
         if (!_healRequested)
@@ -575,22 +583,25 @@ internal sealed class SupportAgentManager : IDisposable
         // Same reach as automatic heals: a heal cast from farther away fails and wastes the mana.
         if (leader == null || leader.Distance > settings.HealRange)
         {
-            _status.Show(TazLang.Get("supportagent_status_healtoofar"), SupportStatus.HUE_INFO);
+            if (HasEnabledAbility(classSettings, SupportRole.Heal))
+                GameActions.Say(TazLang.Get("supportagent_status_healtoofar"));
             return false;
         }
 
         _currentEnemy = 0;
         _lastAttack = 0;
         SetWarMode(player, false);
-        _status.Show(TazLang.Get("supportagent_status_healingyou"), SupportStatus.HUE_INFO);
 
         // The leader asked, so heal them whatever their health.
         if (TryUseRole(classSettings, SupportRole.Heal, player, leader, leader, now))
         {
+            GameActions.Say(TazLang.Get("supportagent_status_healingyou"));
             _followOverrideUntil = now + settings.Commands.FollowOverrideMs;
             return true;
         }
 
+        if (HasEnabledAbility(classSettings, SupportRole.Heal))
+            GameActions.Say(TazLang.Get("supportagent_heal_unavailable"));
         return false;
     }
 
@@ -931,6 +942,10 @@ internal sealed class SupportAgentManager : IDisposable
         if (now < _attackRequest.ReadyAt)
             return true;
 
+        if (_weaponSwitch.ShouldSwitch(enemy.Serial, Settings.GetClassSettings(Settings.Class).SwitchWeaponOnTargetChange)
+            && Scenes.GameScene.Instance?.WeaponSwitch.TryStartForSupport(_world, enemy.Serial) == true)
+            _weaponSwitch.MarkHandled();
+
         bool newRequest = _attackRequest.Target != enemy.Serial;
         bool confirmed = !newRequest && player.InWarMode && _world.TargetManager.ConfirmedAttack == enemy.Serial;
 
@@ -1250,6 +1265,7 @@ internal sealed class SupportAgentManager : IDisposable
     private void Stop(PlayerMobile player)
     {
         _chestPicker.Reset(player);
+        _weaponSwitch = default;
         StopMoving(player);
         SetWarMode(player, false);
         _runner.Reset();
@@ -1300,6 +1316,9 @@ internal sealed class SupportAgentManager : IDisposable
                 break;
             case SupportRole.Hide:
                 _status.Show(TazLang.Get("supportagent_status_hiding"), SupportStatus.HUE_BUFF);
+                break;
+            case SupportRole.AreaAttack when ability.Id == "thief.shuriken":
+                GameActions.Say(TazLang.Get("supportagent_status_shuriken"));
                 break;
             case SupportRole.AreaAttack:
                 _status.Show(ability.DisplayName, SupportStatus.HUE_COMBAT);
@@ -1393,7 +1412,7 @@ internal sealed class SupportAgentManager : IDisposable
             {
                 if (_pause.Active)
                     Stop(player);
-                _status.Show(TazLang.Get(_pause.Active ? "supportagent_paused" : "supportagent_resumed"), SupportStatus.HUE_INFO);
+                GameActions.Say(TazLang.Get(_pause.Active ? "supportagent_pause_reply" : "supportagent_resumed"));
             }
             return;
         }
@@ -1469,6 +1488,27 @@ internal sealed class SupportPause
 
         return false;
     }
+}
+
+/// <summary>Tracks target changes independently of attack retries and shuriken recovery.</summary>
+internal struct SupportWeaponSwitch
+{
+    private uint _target;
+    private bool _pending;
+
+    internal bool ShouldSwitch(uint target, bool enabled)
+    {
+        if (_target != target)
+        {
+            _target = target;
+            _pending = enabled;
+        }
+        if (!enabled)
+            _pending = false;
+        return _pending;
+    }
+
+    internal void MarkHandled() => _pending = false;
 }
 
 /// <summary>Only an uninterrupted attack request can use the shard's last confirmation.</summary>
