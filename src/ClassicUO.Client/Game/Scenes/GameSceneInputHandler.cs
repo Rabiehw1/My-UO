@@ -969,6 +969,7 @@ namespace ClassicUO.Game.Scenes
 
                     if (!GameActions.OpenCorpse(_world, item))
                     {
+                        AutoLootManager.Instance.OnManualChestClick(item);
                         GameActions.DoubleClick(_world, item);
                     }
 
@@ -993,6 +994,8 @@ namespace ClassicUO.Game.Scenes
 
                 case TextObject msg when msg.Owner is Entity entity:
                     result = true;
+                    if (entity is Item clickedItem)
+                        AutoLootManager.Instance.OnManualChestClick(clickedItem);
                     GameActions.DoubleClick(_world, entity);
 
                     break;

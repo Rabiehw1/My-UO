@@ -4,6 +4,7 @@ using System;
 using ClassicUO.Configuration;
 using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers;
+using ClassicUO.Game.Managers.Hotkeys;
 using ClassicUO.Game.Managers.Launcher;
 using ClassicUO.Game.Managers.ShardSpells;
 using ClassicUO.Game.Managers.Support;
@@ -64,12 +65,14 @@ internal static class SupportAgentTabContent
         toggle.OnClick = Toggle;
         void Toggle()
         {
-            settings.Enabled = !settings.Enabled;
-            settings.Save();
+            manager.ToggleEnabled();
             UpdateStatus();
         }
         title.Widgets.Add(new MyraLabel(TazLang.Get("supportagent_title"), MyraLabel.TextStyle.H2));
         title.Widgets.Add(toggle);
+        if (interaction.IsDesktop)
+            title.Widgets.Add(HotkeysTabContent.HotkeyButton(interaction, HotKeyRegistrar.SupportToggleId,
+                TazLang.Get("supportagent_hotkey_tooltip")));
 
         void UpdateStatus()
         {
@@ -335,7 +338,10 @@ internal static class SupportAgentTabContent
             row.Widgets.Add(Text(TazLang.Get("supportagent_blesscommand"), commands.BlessCommand, v => commands.BlessCommand = v));
         row.Widgets.Add(Number(TazLang.Get("supportagent_followoverride"), commands.FollowOverrideMs, v => commands.FollowOverrideMs = Math.Max(0, v)));
 
-        return new VisualContainer(new VisualContainerProps { LabelText = TazLang.Get("supportagent_commands") }, row);
+        var pauseRow = Row();
+        pauseRow.Widgets.Add(Text(TazLang.Get("supportagent_pausecommand"), commands.PauseCommand, v => commands.PauseCommand = v));
+        pauseRow.Widgets.Add(Text(TazLang.Get("supportagent_resumecommand"), commands.ResumeCommand, v => commands.ResumeCommand = v));
+        return new VisualContainer(new VisualContainerProps { LabelText = TazLang.Get("supportagent_commands") }, row, pauseRow);
     }
 
     /// <summary>Lists the current class's abilities with the fields their action type uses.</summary>

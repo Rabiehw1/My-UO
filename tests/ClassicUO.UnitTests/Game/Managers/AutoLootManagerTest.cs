@@ -12,6 +12,45 @@ namespace ClassicUO.UnitTests.Game.Managers
 {
     public class AutoLootManagerTest
     {
+        [Fact]
+        public void ChestLootRequiresManualClickAndMatchingServerOpen()
+        {
+            Client.UnitTestingActive = true;
+            var world = new World();
+            var chest = new Item(world) { Serial = 0x40000001, Graphic = 0x2DF2 };
+            var other = new Item(world) { Serial = 0x40000002, Graphic = 0x2DF2 };
+            var loot = new ManualChestLoot();
+            loot.Request(chest, 0);
+            loot.Confirm(other, 100);
+            Assert.False(loot.Accepts(other, 101));
+            Assert.False(loot.Accepts(chest, 101));
+            loot.Confirm(chest, 200);
+            Assert.True(loot.Accepts(chest, 201));
+            Assert.True(loot.Accepts(chest, 1000));
+            Assert.False(loot.Accepts(chest, 6000));
+            loot.Request(chest, 7000);
+            loot.Confirm(chest, 13000);
+            Assert.False(loot.Accepts(chest, 13001));
+            loot.Request(chest, 14000);
+            loot.Confirm(chest, 14100);
+            loot.Clear();
+            Assert.False(loot.Accepts(chest, 14200));
+        }
+
+        [Theory]
+        [InlineData(0x2DF2, 0x40000002)]
+        [InlineData(0x0E40, 0)]
+        [InlineData(0x2006, 0)]
+        public void ManualChestLootExcludesCarriedChestsAndOtherContainers(int graphic, int container)
+        {
+            Client.UnitTestingActive = true;
+            var chest = new Item(new World()) { Serial = 0x40000001, Graphic = (ushort)graphic, Container = (uint)container };
+            var loot = new ManualChestLoot();
+            loot.Request(chest, 0);
+            loot.Confirm(chest, 100);
+            Assert.False(loot.Accepts(chest, 101));
+        }
+
         [Theory]
         [InlineData(0x2006, 0x0190, true)] // Human
         [InlineData(0x2006, 0x025D, true)] // Elf

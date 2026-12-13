@@ -1,5 +1,6 @@
 using System.Linq;
 using ClassicUO.Configuration;
+using ClassicUO.Game.Managers.Support;
 using ClassicUO.Game.Scenes;
 
 namespace ClassicUO.Game.Managers.Hotkeys
@@ -51,6 +52,7 @@ namespace ClassicUO.Game.Managers.Hotkeys
 
         public const string WeaponSwitchId = "weapon-switch.auto";
         public const string HealingAssistantToggleId = "healing-assistant.toggle";
+        public const string SupportToggleId = "support.toggle";
         public const string AutoLootToggleId = "auto-loot.toggle";
 
         /// <summary>Register all systems' hotkeys. Safe to call again on profile switch.</summary>
@@ -66,7 +68,17 @@ namespace ClassicUO.Game.Managers.Hotkeys
                 () => GameScene.Instance?.SwitchWeapon());
             HotKeys.Register(HealingAssistantToggleId, "Toggle Healing Assistant", new HotkeyBinding(), "Healing Assistant",
                 ToggleHealingAssistant);
+            HotKeys.Register(SupportToggleId, "Toggle Support", new HotkeyBinding(), "Support", ToggleSupport);
             HotKeys.Register(AutoLootToggleId, "Toggle Auto Loot", new HotkeyBinding(), "Auto Loot", ToggleAutoLoot);
+        }
+
+        private static void ToggleSupport()
+        {
+            if (World.Instance is not { InGame: true, Player: not null } || ProfileManager.CurrentProfile == null)
+                return;
+
+            bool enabled = SupportAgentManager.Instance.ToggleEnabled();
+            GameActions.Print(TazLang.Get(enabled ? "supportagent_started" : "supportagent_stopped"));
         }
 
         /// <summary>Stops Auto Loot, or starts it with the preset last used (the first one if none), and says which.</summary>

@@ -32,6 +32,66 @@ public class SupportAgentCombatTests
     }
 
     [Fact]
+    public void OnlyLeaderCanPauseAndResumeAndOrdersAreIgnoredWhilePaused()
+    {
+        var settings = new SupportAgentSave { Enabled = true, LeaderSerial = 42 };
+        var pause = new SupportPause();
+        bool Receive(uint speaker, string text) => pause.AllowOtherCommands(settings, speaker, text, "Bob");
+
+        Assert.False(Receive(43, "pause"));
+        Assert.False(pause.Active);
+        Assert.True(Receive(42, "Alice, pause"));
+        Assert.False(pause.Active);
+        Assert.False(Receive(42, "Bob, PAUSE!"));
+        Assert.True(pause.Active);
+        Assert.False(Receive(42, "follow me"));
+        Assert.False(Receive(43, "resume"));
+        Assert.True(pause.Active);
+        Assert.False(Receive(42, "resume"));
+        Assert.False(pause.Active);
+        Assert.True(Receive(42, "heal me"));
+        Assert.True(settings.Enabled);
+    }
+
+    [Fact]
+    public void CustomPauseEndsWhenChangingLeaderOrDisablingCommands()
+    {
+        var settings = new SupportAgentSave { Enabled = true, LeaderSerial = 42 };
+        settings.Commands.PauseCommand = "stand by";
+        settings.Commands.ResumeCommand = "carry on";
+        var pause = new SupportPause();
+        pause.AllowOtherCommands(settings, 42, "stand by", "Bob");
+        Assert.True(pause.Active);
+        pause.AllowOtherCommands(settings, 42, "carry on", "Bob");
+        Assert.False(pause.Active);
+        pause.AllowOtherCommands(settings, 42, "stand by", "Bob");
+        settings.LeaderSerial = 43;
+        pause.Refresh(settings);
+        Assert.False(pause.Active);
+        pause.AllowOtherCommands(settings, 43, "stand by", "Bob");
+        Assert.True(pause.Active);
+        settings.Commands.Enabled = false;
+        pause.Refresh(settings);
+        pause.AllowOtherCommands(settings, 43, "stand by", "Bob");
+        Assert.False(pause.Active);
+    }
+
+    [Fact]
+    public void StoppingAndRestartingSupportClearsLeaderPause()
+    {
+        var settings = new SupportAgentSave { Enabled = true, LeaderSerial = 42 };
+        var pause = new SupportPause();
+        pause.AllowOtherCommands(settings, 42, "pause", "Bob");
+        Assert.True(pause.Active);
+        settings.Enabled = false;
+        pause.Refresh(settings);
+        settings.Enabled = true;
+        pause.Refresh(settings);
+        Assert.False(pause.Active);
+        Assert.True(pause.AllowOtherCommands(settings, 42, "follow me", "Bob"));
+    }
+
+    [Fact]
     public void EmptyCommandNeverMatches()
     {
         Assert.False(SupportAgentManager.IsCommand("heal me", "  ", "Bob"));

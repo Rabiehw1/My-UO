@@ -137,6 +137,7 @@ internal sealed class SupportAgentManager : IDisposable
     private uint _currentEnemy;
     private bool _retreating;
     private bool _wasEnabled;
+    private readonly SupportPause _pause = new();
     private bool _warModeByAgent;
 
     // Set by spoken commands from the leader, consumed on the next tick.
@@ -163,6 +164,15 @@ internal sealed class SupportAgentManager : IDisposable
 
     #region Public methods
 
+    internal bool ToggleEnabled()
+    {
+        SupportAgentSave settings = Settings;
+        settings.Enabled = !settings.Enabled;
+        _pause.Refresh(settings);
+        settings.Save();
+        return settings.Enabled;
+    }
+
     /// <summary>Runs the agent. Call every frame; decisions are throttled to <see cref="TICK_MS" />.</summary>
     public void Update()
     {
@@ -180,10 +190,13 @@ internal sealed class SupportAgentManager : IDisposable
 
         SupportAgentSave settings = Settings;
 
-        if (!settings.Enabled || player.IsDead)
+        _pause.Refresh(settings);
+        if (!settings.Enabled || player.IsDead || _pause.Active)
         {
             if (_wasEnabled)
                 Stop(player);
+            else if (_pause.Active && _warModeByAgent)
+                SetWarMode(player, false);
 
             return;
         }
@@ -239,6 +252,8 @@ internal sealed class SupportAgentManager : IDisposable
             return TazLang.Get("supportagent_overview_offline");
         if (_world.Player.IsDead)
             return TazLang.Get("supportagent_overview_dead");
+        if (settings.Enabled && _pause.Active)
+            return TazLang.Get("supportagent_paused");
         if (settings.Enabled && _retreating)
             return TazLang.Get("supportagent_overview_retreat");
         if (settings.FollowingLeader && _world.Mobiles.Get(settings.LeaderSerial) is not { IsDestroyed: false, IsDead: false })
@@ -1242,6 +1257,7 @@ internal sealed class SupportAgentManager : IDisposable
         _currentEnemy = 0;
         _retreating = false;
         _followRequested = false;
+        _followOverrideUntil = 0;
         _healRequested = false;
         _blessRequested = false;
         _ignoredEnemies.Clear();
@@ -1361,20 +1377,28 @@ internal sealed class SupportAgentManager : IDisposable
             _status.Problem("meditate", TazLang.Get("supportagent_status_cantmeditate", [refusal]));
     }
 
-    /// <summary>Picks up "follow me" / "heal me" said by the leader.</summary>
+    /// <summary>Handles spoken commands from the selected leader.</summary>
     private void OnMessageReceived(object? sender, MessageEventArgs e)
     {
         SupportAgentSave? settings = _settings;
 
-        if (settings is not { Enabled: true } || !settings.Commands.Enabled || e.Parent == null || string.IsNullOrEmpty(e.Text))
-            return;
-
-        if (settings.LeaderSerial == 0 || e.Parent.Serial != settings.LeaderSerial)
+        if (settings == null || e.Parent == null || string.IsNullOrEmpty(e.Text))
             return;
 
         string? helperName = _world.Player?.Name;
-        SupportCommandSettings commands = settings.Commands;
+        bool wasPaused = _pause.Active;
+        if (!_pause.AllowOtherCommands(settings, e.Parent.Serial, e.Text, helperName))
+        {
+            if (wasPaused != _pause.Active && _world.Player is { } player)
+            {
+                if (_pause.Active)
+                    Stop(player);
+                _status.Show(TazLang.Get(_pause.Active ? "supportagent_paused" : "supportagent_resumed"), SupportStatus.HUE_INFO);
+            }
+            return;
+        }
 
+        SupportCommandSettings commands = settings.Commands;
         if (IsCommand(e.Text, commands.FollowCommand, helperName))
         {
             _followRequested = true;
@@ -1417,6 +1441,34 @@ internal sealed class SupportAgentManager : IDisposable
         && (text.Length == words.Length || !char.IsLetterOrDigit(text[words.Length]));
 
     #endregion
+}
+
+/// <summary>A pause belongs to the current leader and session, never to the saved profile.</summary>
+internal sealed class SupportPause
+{
+    private uint _pausedBy;
+    internal bool Active => _pausedBy != 0;
+
+    internal void Refresh(SupportAgentSave settings)
+    {
+        if (!settings.Enabled || !settings.Commands.Enabled || settings.LeaderSerial != _pausedBy)
+            _pausedBy = 0;
+    }
+
+    internal bool AllowOtherCommands(SupportAgentSave settings, uint speaker, string text, string? helperName)
+    {
+        if (!settings.Enabled || !settings.Commands.Enabled || speaker == 0 || speaker != settings.LeaderSerial)
+            return false;
+
+        if (SupportAgentManager.IsCommand(text, settings.Commands.ResumeCommand, helperName))
+            _pausedBy = 0;
+        else if (SupportAgentManager.IsCommand(text, settings.Commands.PauseCommand, helperName))
+            _pausedBy = speaker;
+        else
+            return !Active;
+
+        return false;
+    }
 }
 
 /// <summary>Only an uninterrupted attack request can use the shard's last confirmation.</summary>

@@ -235,6 +235,8 @@ public sealed class SupportCombatSettings
 public sealed class SupportCommandSettings
 {
     public bool Enabled { get; set; } = true;
+    public string PauseCommand { get; set; } = "pause";
+    public string ResumeCommand { get; set; } = "resume";
     public string FollowCommand { get; set; } = "follow me";
     public string HealCommand { get; set; } = "heal me";
     public string BlessCommand { get; set; } = "bless me";

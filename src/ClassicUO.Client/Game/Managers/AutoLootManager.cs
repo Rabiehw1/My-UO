@@ -29,6 +29,39 @@ namespace ClassicUO.Game.Managers
     {
     }
 
+    internal sealed class ManualChestLoot
+    {
+        private const int ResponseWindowMs = 5_000;
+        private readonly Dictionary<uint, (Item Chest, long Expires, bool Opened)> _requests = new();
+
+        private static bool IsGroundChest(Item item) =>
+            item is { IsDestroyed: false, OnGround: true, OriginalGraphic: Support.SupportChestPicker.CHEST_GRAPHIC };
+
+        internal void Request(Item chest, long now)
+        {
+            if (!IsGroundChest(chest)) return;
+
+            foreach (var (serial, request) in _requests)
+                if (now >= request.Expires || request.Chest.IsDestroyed)
+                    _requests.Remove(serial);
+
+            _requests[chest.Serial] = (chest, now + ResponseWindowMs, false);
+        }
+
+        internal void Confirm(Item chest, long now)
+        {
+            if (_requests.TryGetValue(chest.Serial, out var request) && !request.Opened
+                && ReferenceEquals(request.Chest, chest) && now < request.Expires && IsGroundChest(chest))
+                _requests[chest.Serial] = (chest, now + ResponseWindowMs, true);
+        }
+
+        internal bool Accepts(Item chest, long now) =>
+            _requests.TryGetValue(chest.Serial, out var request) && request.Opened
+            && ReferenceEquals(request.Chest, chest) && now < request.Expires && IsGroundChest(chest);
+
+        internal void Clear() => _requests.Clear();
+    }
+
     public class AutoLootManager
     {
         public static AutoLootManager Instance
@@ -110,6 +143,14 @@ namespace ClassicUO.Game.Managers
         internal bool IsEnabled => ProfileManager.CurrentProfile?.EnableAutoLoot == true;
         private bool CanLoot => _world.Player is { IsDead: false };
         private bool CanScanCorpses => _loaded && IsEnabled && CanLoot;
+        private readonly ManualChestLoot _manualChests = new();
+
+        internal void OnManualChestClick(Item item)
+        {
+            if (_loaded && IsEnabled && CanLoot)
+                _manualChests.Request(item, Time.Ticks);
+        }
+
 
         private const int CorpseReopenDelayMs = 120_000;
         private const int CorpseOpenTimeoutMs = 5_000;
@@ -279,7 +320,8 @@ namespace ClassicUO.Game.Managers
                 })
             {
                 Serial = serial,
-                UsesAutoLootDelay = automatic && _world.Items.Get(item.RootContainer) is { IsCorpse: true },
+                UsesAutoLootDelay = automatic && _world.Items.Get(item.RootContainer) is { } source
+                    && (source.IsCorpse || _manualChests.Accepts(source, Time.Ticks)),
                 TriggersGlobalCooldown = () => ObjectActionQueue.Instance.HasPendingMove
             };
             if (automatic)
@@ -654,10 +696,10 @@ namespace ClassicUO.Game.Managers
         }
 
         /// <summary>
-        /// Checks if item is a corpse, or if its root container is corpse and handles them appropriately.
+        /// Checks fresh contents and late property updates for manually opened chests and corpses.
         /// </summary>
         /// <param name="i"></param>
-        private void CheckCorpse(Item i)
+        private void CheckLootSource(Item i)
         {
             if (i == null) return;
 
@@ -668,6 +710,12 @@ namespace ClassicUO.Game.Managers
             }
 
             Item root = _world.Items.Get(i.RootContainer);
+            if (root != null && root.Serial == i.Container && _manualChests.Accepts(root, Time.Ticks))
+            {
+                CheckAndLoot(i);
+                return;
+            }
+
             if (root is not { IsCorpse: true } || !CanLootCorpse(root))
                 return;
 
@@ -768,6 +816,10 @@ namespace ClassicUO.Game.Managers
             if (sender is not Item item)
                 return;
 
+            // Non-corpse contents are cleared immediately after this event. Wait for fresh item events.
+            if (CanScanCorpses)
+                _manualChests.Confirm(item, Time.Ticks);
+
             // Contents can arrive before the shard confirms an open. Rescan them on confirmation.
             if (item.IsCorpse)
             {
@@ -782,7 +834,7 @@ namespace ClassicUO.Game.Managers
             }
 
             if (CanScanCorpses)
-                CheckCorpse(item);
+                CheckLootSource(item);
         }
 
         private void OnItemCreatedOrUpdated(object sender, EventArgs e)
@@ -790,7 +842,7 @@ namespace ClassicUO.Game.Managers
             if (!CanScanCorpses) return;
 
             if (sender is Item i)
-                CheckCorpse(i);
+                CheckLootSource(i);
         }
 
         private void OnOPLReceived(object sender, OPLEventArgs e)
@@ -798,7 +850,7 @@ namespace ClassicUO.Game.Managers
             if (!CanScanCorpses) return;
             Item item = _world.Items.Get(e.Serial);
             if (item != null)
-                CheckCorpse(item);
+                CheckLootSource(item);
         }
 
         public void Update()
@@ -1104,6 +1156,7 @@ namespace ClassicUO.Game.Managers
 
         public void ClearActiveLootQueue()
         {
+            _manualChests.Clear();
             if (_automaticLootActions.Count > 0)
             {
                 ObjectActionQueue.Instance.CancelActions(action =>
