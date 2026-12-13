@@ -300,6 +300,9 @@ internal sealed class SupportAbilityRunner
     /// </summary>
     private bool HasItemToUse(SupportAbility ability, PlayerMobile player)
     {
+        if (ability.Role == SupportRole.LowHealth && ability.ItemGraphic != 0)
+            return ResolveHealPotion(ability, player.Backpack);
+
         if (ability.ItemSerial != 0)
         {
             if (_world.Items.Get(ability.ItemSerial) is { IsDestroyed: false })
@@ -332,6 +335,20 @@ internal sealed class SupportAbilityRunner
         ability.ItemSerial = item.Serial;
         _seenItems.Add(item.Serial);
         return true;
+    }
+
+    // Consumable stacks can be moved, merged or used up between ticks and across logins.
+    internal static bool ResolveHealPotion(SupportAbility ability, Item? backpack)
+    {
+        if (backpack != null && ability.ItemSerial != 0
+            && backpack.World.Items.Get(ability.ItemSerial) is { IsDestroyed: false } selected
+            && selected.BackpackOrRootContainer == backpack.Serial && selected.Graphic == ability.ItemGraphic
+            && selected.Hue == ability.ItemHue)
+            return true;
+
+        Item? potion = backpack?.FindItem(ability.ItemGraphic, ability.ItemHue);
+        ability.ItemSerial = potion is { IsDestroyed: false } ? potion.Serial : 0;
+        return ability.ItemSerial != 0;
     }
 
     private static bool Hide()

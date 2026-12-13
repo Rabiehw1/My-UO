@@ -289,6 +289,9 @@ public sealed class SupportAgentSave : JsonSave<SupportAgentSave>, INotifyProper
     [JsonIgnore]
     internal SupportCombatSettings ActiveCombat => GetClassSettings(Class).Combat ?? Combat;
 
+    [JsonIgnore]
+    internal bool FollowingLeader => LeaderSerial != 0 && ActiveFollow.Enabled;
+
     protected override SettingsScope Scope => SettingsScope.Char;
     protected override string FileName => SUPPORT_AGENT_FILE_NAME;
     protected override JsonTypeInfo<SupportAgentSave> TypeInfo => SupportAgentJsonContext.Default.SupportAgentSave;

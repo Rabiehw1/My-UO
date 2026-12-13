@@ -240,7 +240,7 @@ internal sealed class SupportAgentManager : IDisposable
             return TazLang.Get("supportagent_overview_dead");
         if (settings.Enabled && _retreating)
             return TazLang.Get("supportagent_overview_retreat");
-        if (settings.LeaderSerial != 0 && _world.Mobiles.Get(settings.LeaderSerial) is not { IsDestroyed: false, IsDead: false })
+        if (settings.FollowingLeader && _world.Mobiles.Get(settings.LeaderSerial) is not { IsDestroyed: false, IsDead: false })
             return TazLang.Get("supportagent_overview_leader_away");
 
         foreach (SupportAbility ability in settings.GetClassSettings(settings.Class).Abilities)
@@ -339,7 +339,7 @@ internal sealed class SupportAgentManager : IDisposable
         }
 
         // With a leader set but out of sight, wait for them rather than wander off fighting.
-        if (settings.LeaderSerial != 0 && leader == null)
+        if (settings.FollowingLeader && leader == null)
         {
             StopMoving(player);
             SetWarMode(player, false);
@@ -350,7 +350,7 @@ internal sealed class SupportAgentManager : IDisposable
         if (HoldMeditation(player, settings, leader, canAttack, now))
             return;
 
-        if (leader != null && (now < _followOverrideUntil || leader.Distance > settings.ActiveFollow.MaxLeaderDistance))
+        if (settings.FollowingLeader && leader != null && (now < _followOverrideUntil || leader.Distance > settings.ActiveFollow.MaxLeaderDistance))
         {
             _currentEnemy = 0;
             SetWarMode(player, false);
@@ -380,9 +380,9 @@ internal sealed class SupportAgentManager : IDisposable
             ? leader : null;
 
     private bool ChestApproachInterrupted(PlayerMobile player, SupportAgentSave settings, Mobile? leader, long now) =>
-        _retreating || _followRequested || now < _followOverrideUntil
+        _retreating || (settings.FollowingLeader && (_followRequested || now < _followOverrideUntil))
         || (settings.Emergency.Enabled && HealthPercent(player) <= settings.Emergency.EmergencyHealth)
-        || (leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance);
+        || (settings.FollowingLeader && leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance);
 
     /// <summary>
     /// Keeps the helper still while it meditates, since any step ends the trance. Catching up with the leader, an
@@ -394,7 +394,7 @@ internal sealed class SupportAgentManager : IDisposable
         if (!_meditation.IsActive(now) || now < _followOverrideUntil)
             return false;
 
-        if (leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance)
+        if (settings.FollowingLeader && leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance)
             return false;
 
         if (canAttack && settings.ActiveCombat.Enabled && FindNearestEnemy(player, settings.LeaderSerial, settings.ActiveCombat, now) != null)
@@ -447,7 +447,8 @@ internal sealed class SupportAgentManager : IDisposable
             return false;
         }
 
-        SetWarMode(player, false);
+        // Hiding requires peace even if the player entered war mode manually.
+        SetWarMode(player, false, forcePeace: HasEnabledAbility(classSettings, SupportRole.Hide));
         if (now < _castUntil)
             return true;
 
@@ -483,7 +484,7 @@ internal sealed class SupportAgentManager : IDisposable
 
         if (player.IsHidden)
         {
-            if (leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance)
+            if (settings.FollowingLeader && leader != null && leader.Distance > settings.ActiveFollow.MaxLeaderDistance)
                 FollowLeader(player, leader, settings);
             else
                 StopMoving(player);
@@ -491,16 +492,16 @@ internal sealed class SupportAgentManager : IDisposable
         }
 
         // The shard refuses to hide while a hostile is this close, so get clear first.
-        int blockingRange = SupportHiding.BlockingRange(player.Skills[SupportHiding.SKILL_ID].Value);
-        if (FindNearestEnemy(player, settings.LeaderSerial, settings.ActiveCombat, now) is { } threat
-            && threat.Distance <= blockingRange)
-        {
-            MoveAwayFrom(player, threat, leader, settings, blockingRange + 1, now);
+        SupportCombatSettings combat = settings.ActiveCombat;
+        var (clearRange, fallbackRange) = SupportHiding.RetreatRanges(player.Skills[SupportHiding.SKILL_ID].Value, combat);
+        Mobile? threat = FindNearestEnemy(player, settings.LeaderSerial, combat, now, fallbackRange);
+        // TryUseRole stops walking when the skill actually starts. Keep escaping during cooldowns.
+        if ((threat == null || threat.Distance > clearRange)
+            && TryUseRole(classSettings, SupportRole.Hide, player, leader, null, now))
             return true;
-        }
 
-        StopMoving(player);
-        TryUseRole(classSettings, SupportRole.Hide, player, leader, null, now);
+        if (threat != null && threat.Distance < fallbackRange)
+            MoveAwayFrom(player, threat, leader, settings, fallbackRange, now);
         return true;
     }
 
@@ -668,7 +669,9 @@ internal sealed class SupportAgentManager : IDisposable
         if (!SupportClassPresets.CanUseRole(classSettings.Class, role)
             || now < _castUntil || _runner.IsWaiting || player.IsCasting || _world.TargetManager.IsTargeting
             || TargetManager.NextAutoTarget.IsSet || ShardSpellCaster.Instance.IsCasting
-            || BandageManager.Instance.IsBandaging || IsWaitingForAnotherHeal || IsWaitingForPetCursor || _chestPicker.IsWaitingForCursor
+            || BandageManager.Instance.IsBandaging || IsWaitingForAnotherHeal || IsWaitingForPetCursor
+            || (_chestPicker.IsWaitingForCursor
+                && !(classSettings.Class == SupportClass.Thief && role is SupportRole.LowHealth or SupportRole.Hide))
             || Client.Game.UO.GameCursor.ItemHold.Enabled
             || (role != SupportRole.Emergency && now < _abilityReadyAt))
             return false;
@@ -975,14 +978,17 @@ internal sealed class SupportAgentManager : IDisposable
     private bool IsWaitingForAnotherHeal => BandageManager.Instance.IsWaitingForHealingSpellCursor
         || SelfHealManager.IsWaitingForCursor || _world.Party.HasPendingHealCursor;
 
-    private Mobile? FindNearestEnemy(PlayerMobile player, uint leaderSerial, SupportCombatSettings combat, long now)
+    private Mobile? FindNearestEnemy(PlayerMobile player, uint leaderSerial, SupportCombatSettings combat, long now, int? dangerRange = null)
     {
         Mobile? nearest = null;
         int nearestDistance = int.MaxValue;
 
         foreach (Mobile mobile in _world.Mobiles.Values)
         {
-            if (!IsValidEnemy(mobile, player, leaderSerial, combat) || IsIgnored(mobile.Serial, now))
+            // Failed attacks and short attack ranges do not make a monster safe.
+            if (dangerRange is int range
+                ? mobile.Distance > range || !IsThreat(mobile, player, leaderSerial)
+                : !IsValidEnemy(mobile, player, leaderSerial, combat) || IsIgnored(mobile.Serial, now))
                 continue;
 
             int distance = mobile.Distance;
@@ -1019,17 +1025,15 @@ internal sealed class SupportAgentManager : IDisposable
     /// <summary>Gray or red, alive, not human-bodied, and not the leader, the helper, a pet or a friend.</summary>
     internal static bool IsHostile(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat)
     {
-        if (mobile.IsDestroyed || mobile.IsDead || mobile.IsRenamable || mobile == player || mobile.Serial == leaderSerial)
-            return false;
-
-        if (mobile.IsHuman)
-            return false;
-
-        bool hostile = (combat.AttackGray && mobile.NotorietyFlag == NotorietyFlag.Gray)
-                       || (combat.AttackRed && mobile.NotorietyFlag == NotorietyFlag.Murderer);
-
-        return hostile && !FriendsListManager.Instance.IsFriend(mobile.Serial);
+        return ((combat.AttackGray && mobile.NotorietyFlag == NotorietyFlag.Gray)
+                || (combat.AttackRed && mobile.NotorietyFlag == NotorietyFlag.Murderer))
+            && IsThreat(mobile, player, leaderSerial);
     }
+
+    internal static bool IsThreat(Mobile mobile, PlayerMobile player, uint leaderSerial) =>
+        mobile.NotorietyFlag is NotorietyFlag.Gray or NotorietyFlag.Murderer or NotorietyFlag.Enemy
+        && !mobile.IsDestroyed && !mobile.IsDead && !mobile.IsRenamable && !mobile.IsHuman
+        && mobile != player && mobile.Serial != leaderSerial && !FriendsListManager.Instance.IsFriend(mobile.Serial);
 
     /// <summary>
     /// Walks away from <paramref name="enemy" /> until about <paramref name="range" /> tiles apart, in the direction
@@ -1193,8 +1197,8 @@ internal sealed class SupportAgentManager : IDisposable
             player.Pathfinder.StopAutoWalk();
     }
 
-    /// <summary>Changes war mode only when needed, and only turns off war mode the agent itself turned on.</summary>
-    private void SetWarMode(PlayerMobile player, bool enabled)
+    /// <summary>Changes war mode only when needed, and preserves manual war mode except for emergency hiding.</summary>
+    private void SetWarMode(PlayerMobile player, bool enabled, bool forcePeace = false)
     {
         if (!enabled)
             _attackRequested = 0;
@@ -1214,7 +1218,7 @@ internal sealed class SupportAgentManager : IDisposable
             return;
         }
 
-        if (_warModeByAgent && player.InWarMode)
+        if ((_warModeByAgent || forcePeace) && player.InWarMode)
         {
             GameActions.RequestWarMode(player, false);
             _warModeRetryAt = Time.Ticks + 750;

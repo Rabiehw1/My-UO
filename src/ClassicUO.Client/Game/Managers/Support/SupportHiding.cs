@@ -29,6 +29,12 @@ internal static class SupportHiding
 
     #region Public methods
 
+    internal static (int ClearRange, int FallbackRange) RetreatRanges(float skill, SupportCombatSettings combat)
+    {
+        int clear = System.Math.Max(BlockingRange(skill), combat.MeleeDangerRange);
+        return (clear, System.Math.Max(clear + 1, combat.PreferredMinRange));
+    }
+
     /// <summary>Tiles within which a hostile stops Hiding from working.</summary>
     /// <param name="hidingSkill">The helper's Hiding skill, e.g. 95.5.</param>
     /// <returns>A range from 1 to 10 tiles.</returns>

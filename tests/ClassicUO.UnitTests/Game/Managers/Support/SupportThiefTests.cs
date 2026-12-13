@@ -1,3 +1,6 @@
+using ClassicUO.Game;
+using ClassicUO.Game.GameObjects;
+using ClassicUO.Game.Managers;
 using ClassicUO.Game.Managers.Support;
 using Xunit;
 
@@ -5,6 +8,43 @@ namespace ClassicUO.UnitTests.Game.Managers.Support;
 
 public class SupportThiefTests
 {
+    [Fact]
+    public void SavedLeaderOnlyBlocksSoloActionsWhileFollowing()
+    {
+        var settings = new SupportAgentSave { Class = SupportClass.Thief, LeaderSerial = 123 };
+        Assert.True(settings.FollowingLeader);
+        settings.ActiveFollow.Enabled = false;
+        Assert.False(settings.FollowingLeader);
+    }
+
+    [Theory]
+    [InlineData(CursorTarget.Object, TargetType.Neutral, true)]
+    [InlineData(CursorTarget.Position, TargetType.Neutral, true)]
+    [InlineData(CursorTarget.Object, TargetType.Harmful, false)]
+    [InlineData(CursorTarget.Object, TargetType.Beneficial, false)]
+    [InlineData(CursorTarget.Position, TargetType.Cancel, false)]
+    public void OnlyAnswersNeutralServerPickCursors(CursorTarget cursor, TargetType type, bool accepted)
+    {
+        Assert.Equal(accepted, SupportChestPicker.IsPickCursor(cursor, type));
+    }
+
+    [Fact]
+    public void ReplacesStalePotionSerialWithMatchingBackpackStack()
+    {
+        Client.UnitTestingActive = true;
+        var world = new World();
+        var pack = new Item(world) { Serial = 0x40000001 };
+        var potion = new Item(world) { Serial = 0x40000002, Graphic = 0x0F0C, Container = pack.Serial };
+        var heal = SupportClassPresets.Create(SupportClass.Thief).Find(a => a.Id == "thief.healpotion")!;
+        heal.ItemSerial = 0x40000003;
+        Assert.False(SupportAbilityRunner.ResolveHealPotion(heal, pack));
+        Assert.Equal(0u, heal.ItemSerial);
+        pack.Insert(pack.Items, potion);
+        Assert.True(SupportAbilityRunner.ResolveHealPotion(heal, pack));
+        Assert.Equal(potion.Serial, heal.ItemSerial);
+        world.Clear();
+    }
+
     [Theory]
     [InlineData("You have unlocked a level 2 chest!", 2)]
     [InlineData("You see: You have unlocked a level 6\nchest!", 6)]
@@ -27,6 +67,16 @@ public class SupportThiefTests
     public void HidingRangeFollowsTheShardTable(float skill, int range)
     {
         Assert.Equal(range, SupportHiding.BlockingRange(skill));
+    }
+
+    [Theory]
+    [InlineData(150, 2, 6)]
+    [InlineData(100, 3, 6)]
+    [InlineData(10, 10, 11)]
+    public void RetreatClearsBothMeleeAndHidingRangeEvenWithShortAttackRange(int skill, int clear, int fallback)
+    {
+        var combat = new SupportCombatSettings { AttackRange = 1, MeleeDangerRange = 2, PreferredMinRange = 6 };
+        Assert.Equal((clear, fallback), SupportHiding.RetreatRanges(skill, combat));
     }
 
     [Fact]

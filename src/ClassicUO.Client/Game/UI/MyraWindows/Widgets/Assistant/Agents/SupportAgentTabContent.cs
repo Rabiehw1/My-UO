@@ -471,6 +471,8 @@ internal static class SupportAgentTabContent
                 {
                     ability.ItemSerial = item.Serial;
                     ability.ItemGraphic = item.Graphic;
+                    if (ability.Role == SupportRole.LowHealth)
+                        ability.ItemHue = item.Hue;
                     settings.Save();
                     refresh();
                 }

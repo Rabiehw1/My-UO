@@ -56,6 +56,16 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
 
         if (settings.Class != SupportClass.Thief || now >= _deadline)
         {
+            if (settings.Class == SupportClass.Thief && !_abandonCursor)
+            {
+                string key = _phase switch
+                {
+                    Phase.WaitingForCursor => "supportagent_status_picktimeout",
+                    Phase.WaitingForResult => "supportagent_status_unlocktimeout",
+                    _ => "supportagent_status_chestpath"
+                };
+                status.Problem(key, TazLang.Get(key));
+            }
             Cancel(player);
             return;
         }
@@ -85,7 +95,7 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
             return false;
         }
 
-        if (_phase == Phase.WaitingForResult || player.InWarMode)
+        if (_phase == Phase.WaitingForResult)
             return false;
 
         if (now < _nextScan)
@@ -98,6 +108,7 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
             chest = FindChest(_serial);
             if (chest is not { Distance: <= PICK_RANGE } || !chest.HasLineOfSightFrom(player))
             {
+                status.Problem("chestpath", TazLang.Get("supportagent_status_chestpath"));
                 _retryAt[_serial] = now + RETRY_DELAY_MS;
                 Cancel(player);
                 return false;
@@ -141,6 +152,7 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
         {
             if (!player.Pathfinder.WalkTo(chest.X, chest.Y, chest.Z, PICK_RANGE, run: false))
             {
+                status.Problem("chestpath", TazLang.Get("supportagent_status_chestpath"));
                 _retryAt[_serial] = now + RETRY_DELAY_MS;
                 Cancel(player);
                 return false;
@@ -160,14 +172,18 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
         _phase = Phase.WaitingForCursor;
         _deadline = now + REPLY_TIMEOUT_MS;
         _abandonCursor = false;
+        status.Show(TazLang.Get("supportagent_status_picking"), SupportStatus.HUE_INFO);
         GlobalActionCooldown.BeginCooldown();
         GameActions.DoubleClick(world, lockpick.Serial, ignoreQueue: true);
         return true;
     }
 
+    internal static bool IsPickCursor(CursorTarget cursor, TargetType type) =>
+        type == TargetType.Neutral && cursor is CursorTarget.Object or CursorTarget.Position;
+
     internal bool TryCursor(CursorTarget cursor, TargetType type, PlayerMobile player, SupportAgentSave settings, Mobile? leader, bool interrupted, long now)
     {
-        if (!IsWaitingForCursor || cursor != CursorTarget.Object || type != TargetType.Neutral || now >= _deadline)
+        if (!IsWaitingForCursor || !IsPickCursor(cursor, type) || now >= _deadline)
             return false;
 
         if (_abandonCursor || interrupted || FindChest(_serial) is not { Distance: <= PICK_RANGE } chest
@@ -233,7 +249,7 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
 
     private bool IsSafe(PlayerMobile player, SupportAgentSave settings, Mobile? leader, Item chest)
     {
-        if (player.IsPoisoned || (settings.LeaderSerial != 0 && leader == null))
+        if (player.IsPoisoned || (settings.FollowingLeader && leader == null))
             return false;
 
         SupportFollowSettings follow = settings.ActiveFollow;
@@ -246,7 +262,7 @@ internal sealed class SupportChestPicker(World world, SupportStatus status)
         foreach (Mobile mobile in world.Mobiles.Values)
         {
             if ((mobile.Distance <= dangerRange || mobile.DistanceFrom(chestPosition) <= dangerRange)
-                && SupportAgentManager.IsHostile(mobile, player, settings.LeaderSerial, combat))
+                && SupportAgentManager.IsThreat(mobile, player, settings.LeaderSerial))
                 return false;
         }
 
