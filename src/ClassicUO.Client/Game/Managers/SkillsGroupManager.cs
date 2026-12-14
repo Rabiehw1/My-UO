@@ -157,7 +157,7 @@ namespace ClassicUO.Game.Managers
     public sealed class SkillsGroupManager
     {
         private bool _isActive;
-        private bool _hasOmegaHybridGroups;
+        private bool _hasOmegaClassGroups;
         public bool IsActive
         {
             get { return _isActive; }
@@ -205,7 +205,7 @@ namespace ClassicUO.Game.Managers
         public void Load()
         {
             Groups.Clear();
-            _hasOmegaHybridGroups = false;
+            _hasOmegaClassGroups = false;
 
             string path = Path.Combine(ProfileManager.ProfilePath, "skillsgroups.xml");
 
@@ -239,7 +239,7 @@ namespace ClassicUO.Game.Managers
             if (root != null)
             {
                 Boolean.TryParse(root.GetAttribute("isActive"), out _isActive);
-                bool.TryParse(root.GetAttribute("omegaHybridGroups"), out _hasOmegaHybridGroups);
+                bool.TryParse(root.GetAttribute("omegaClassGroups"), out _hasOmegaClassGroups);
                 foreach (XmlElement xml in root.GetElementsByTagName("group"))
                 {
                     var g = new SkillsGroup();
@@ -264,7 +264,7 @@ namespace ClassicUO.Game.Managers
 
             if (Groups.Count == 0)
                 MakeDefault();
-            else if (AddOmegaHybridGroups())
+            else if (UpdateOmegaClassGroups())
                 Save();
         }
 
@@ -283,7 +283,7 @@ namespace ClassicUO.Game.Managers
                 xml.WriteStartDocument(true);
                 xml.WriteStartElement("skillsgroups");
                 xml.WriteAttributeString("isActive", IsActive.ToString());
-                xml.WriteAttributeString("omegaHybridGroups", _hasOmegaHybridGroups.ToString());
+                xml.WriteAttributeString("omegaClassGroups", _hasOmegaClassGroups.ToString());
 
                 foreach (SkillsGroup k in Groups)
                 {
@@ -300,7 +300,8 @@ namespace ClassicUO.Game.Managers
         {
             Groups.Clear();
 
-            if (!LoadMULFile(Client.Game.UO.FileManager.GetUOFilePath("skillgrp.mul")))
+            bool loaded = LoadMULFile(Client.Game.UO.FileManager.GetUOFilePath("skillgrp.mul"));
+            if (!loaded && !IsOmegaProfile())
             {
                 MakeDefaultMiscellaneous();
                 MakeDefaultCombat();
@@ -311,8 +312,8 @@ namespace ClassicUO.Game.Managers
                 MakeDefaultBard();
             }
 
-            _hasOmegaHybridGroups = false;
-            AddOmegaHybridGroups();
+            _hasOmegaClassGroups = false;
+            UpdateOmegaClassGroups();
 
             foreach (SkillsGroup g in Groups)
             {
@@ -322,35 +323,79 @@ namespace ClassicUO.Game.Managers
             Save();
         }
 
-        private bool AddOmegaHybridGroups()
+        private static bool IsOmegaProfile() =>
+            ProfileManager.CurrentProfile?.ServerName?.Contains("Omega", StringComparison.OrdinalIgnoreCase) == true ||
+            string.Equals(Settings.GlobalSettings.IP, "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase);
+
+        private bool UpdateOmegaClassGroups()
         {
-            string server = ProfileManager.CurrentProfile?.ServerName;
-            if (_hasOmegaHybridGroups ||
-                !(server?.Contains("Omega", StringComparison.OrdinalIgnoreCase) == true ||
-                  string.Equals(Settings.GlobalSettings.IP, "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase)))
+            if (_hasOmegaClassGroups || !IsOmegaProfile())
                 return false;
 
-            // Shard class specialties use the skill IDs shared by the original groups.
-            AddClass("trainer_class_bladesinger", [1, 15, 42, 29, 9, 22, 40, 27]);
-            AddClass("trainer_class_mysticarcher", [31, 13, 16, 18, 25, 26, 46, 38]);
-            AddClass("trainer_class_paladin", [16, 41, 25, 26, 46, 5, 40, 27]);
-            _hasOmegaHybridGroups = true;
-            return true;
-
-            void AddClass(string key, byte[] skills)
-            {
-                string name = TazLang.Get(key);
-                if (Groups.Exists(group => string.Equals(group.Name, name, StringComparison.OrdinalIgnoreCase)))
-                    return;
-
-                var group = new SkillsGroup { Name = name };
-                foreach (byte skill in skills)
-                    if (skill < Client.Game.UO.FileManager.Skills.SkillsCount)
-                        group.Add(skill);
-
+            ApplyOmegaClassGroups(Groups, Client.Game.UO.FileManager.Skills.SkillsCount);
+            foreach (SkillsGroup group in Groups)
                 group.Sort();
-                Add(group);
+
+            _hasOmegaClassGroups = true;
+            return true;
+        }
+
+        // https://zuluhotelomega.com/infovault/classes/
+        private static readonly (string Name, string LabelKey, byte[] Skills)[] OmegaClasses =
+        [
+            ("Bard", "trainer_class_bard", [6, 12, 15, 20, 29, 9, 22, 36]),
+            ("Crafter", "trainer_class_crafter", [4, 7, 8, 11, 44, 45, 34, 37]),
+            ("Mage", "trainer_class_mage", [0, 16, 23, 3, 25, 26, 46, 32]),
+            ("Ranger", "trainer_class_ranger", [2, 35, 31, 10, 13, 18, 38, 39]),
+            ("Thief", "trainer_class_thief", [14, 21, 24, 30, 48, 28, 33, 47]),
+            ("Warrior", "trainer_class_warrior", [1, 42, 17, 41, 5, 40, 27, 43]),
+            ("Bladesinger", "trainer_class_bladesinger", [1, 15, 42, 29, 9, 22, 40, 27]),
+            ("Mystic Archer", "trainer_class_mysticarcher", [31, 13, 16, 18, 25, 26, 46, 38]),
+            ("Paladin", "trainer_class_paladin", [16, 41, 25, 26, 46, 5, 40, 27]),
+        ];
+
+        internal static void ApplyOmegaClassGroups(List<SkillsGroup> groups, int skillCount)
+        {
+            string miscName = TazLang.Get("miscellaneous");
+            SkillsGroup miscellaneous = groups.Find(group =>
+                string.Equals(group.Name, "Miscellaneous", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(group.Name, miscName, StringComparison.OrdinalIgnoreCase));
+            if (miscellaneous == null)
+            {
+                miscellaneous = new SkillsGroup { Name = miscName };
+                groups.Insert(0, miscellaneous);
             }
+
+            foreach (var (name, labelKey, skills) in OmegaClasses)
+            {
+                string localizedName = TazLang.Get(labelKey);
+                SkillsGroup group = groups.Find(group =>
+                    string.Equals(group.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(group.Name, localizedName, StringComparison.OrdinalIgnoreCase));
+                if (group == null)
+                {
+                    group = new SkillsGroup { Name = localizedName };
+                    groups.Add(group);
+                }
+
+                for (int i = group.Count - 1; i >= 0; i--)
+                {
+                    byte skill = group.GetSkill(i);
+                    if (skill >= skillCount || Array.IndexOf(skills, skill) < 0)
+                        group.Remove(skill);
+                }
+
+                foreach (byte skill in skills)
+                    if (skill < skillCount)
+                        group.Add(skill);
+            }
+
+            // Keep every skill accessible, including skills displaced from the old class groups.
+            SkillsGroup unused = groups.Find(group =>
+                string.Equals(group.Name, "Not Used", StringComparison.OrdinalIgnoreCase)) ?? miscellaneous;
+            for (byte skill = 0; skill < skillCount; skill++)
+                if (!groups.Exists(group => group.Contains(skill)))
+                    unused.Add(skill);
         }
 
         private void MakeDefaultMiscellaneous()

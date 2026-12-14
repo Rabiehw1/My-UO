@@ -310,8 +310,9 @@ namespace ClassicUO.Game.UI.Gumps
 
         private void BuildGump()
         {
-            _totalReal = 0;
-            _totalValue = 0;
+            // A skill can appear in multiple class groups. Count each player skill once.
+            _totalReal = World.Player.Skills.Sum(skill => (double)skill.Base);
+            _totalValue = World.Player.Skills.Sum(skill => (double)skill.Value);
             _databox.Clear();
 
             foreach (SkillListEntry entry in _skillListEntries)
@@ -389,9 +390,6 @@ namespace ClassicUO.Game.UI.Gumps
 
                     float grpReal = skills.Sum(s => s.Base);
                     float grpVal = skills.Sum(s => s.Value);
-                    _totalReal += grpReal;
-                    _totalValue += grpVal;
-                    ;
 
                     foreach (Skill s in skills)
                     {
@@ -474,8 +472,6 @@ namespace ClassicUO.Game.UI.Gumps
                 }
                 foreach (Skill skill in sortSkills)
                 {
-                    _totalReal += skill.Base;
-                    _totalValue += skill.Value;
                     _skillListEntries.Add(new SkillListEntry(World, this, skill));
                 }
                 foreach (SkillListEntry entry in _skillListEntries)
