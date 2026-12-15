@@ -38,6 +38,8 @@ namespace ClassicUO.Game.UI.Gumps
         private readonly ExpandableScroll _scrollArea;
 
         private readonly List<SkillsGroupControl> _skillsControl = new List<SkillsGroupControl>();
+        private readonly Line _skillsTotalBorder;
+        private readonly Line _skillsTotalBackground;
         private readonly Label _skillsLabelSum;
         private readonly NiceButton _resetGroups;
 
@@ -98,18 +100,23 @@ namespace ClassicUO.Game.UI.Gumps
 
             _area.Add(_container);
 
+            Add(_skillsTotalBorder = new Line(0, 0, S(108), S(24), new Color(177, 146, 61).PackedValue));
+            int inset = Math.Max(1, S(1));
+            Add(_skillsTotalBackground = new Line(0, 0,
+                _skillsTotalBorder.Width - 2 * inset, _skillsTotalBorder.Height - 2 * inset, Color.Black.PackedValue));
+
             Add
             (
                 _skillsLabelSum = new Label
                 (
                     World.Player.Skills.Sum(s => s.Value).ToString("F1"),
                     false,
-                    600,
+                    0x0386,
                     0,
                     3
                 )
             );
-            _skillsLabelSum.SetInternalScale(GumpScale);
+            _skillsLabelSum.ApplyScale(GumpScale, scalePosition: false);
 
             //new group
             int x = S(34);
@@ -264,7 +271,7 @@ namespace ClassicUO.Game.UI.Gumps
                 _container.Add(control);
                 control.IsMinimized = !g.IsMaximized;
 
-                _container.ReArrangeChildren();
+                SortGroupControls();
             }
             else if (buttonID == 1) // reset
             {
@@ -313,6 +320,35 @@ namespace ClassicUO.Game.UI.Gumps
                         }
                     }
                 }
+
+                SortGroupControls();
+            }
+        }
+
+        private void SortGroupControls()
+        {
+            // Sort only the displayed rows. The manager reserves its first group as a fallback.
+            string miscellaneous = TazLang.Get("miscellaneous");
+            _container.Children.Sort((left, right) =>
+            {
+                string leftName = ((SkillsGroupControl)left).GroupName;
+                string rightName = ((SkillsGroupControl)right).GroupName;
+                int rank = GetRank(leftName).CompareTo(GetRank(rightName));
+                return rank != 0 ? rank : StringComparer.CurrentCultureIgnoreCase.Compare(leftName, rightName);
+            });
+            _container.ReArrangeChildren();
+
+            int GetRank(string name)
+            {
+                if (name.Equals("Not Used", StringComparison.OrdinalIgnoreCase))
+                    return 2;
+
+                if (name.Equals(miscellaneous, StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Miscellaneous", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("Misc", StringComparison.OrdinalIgnoreCase))
+                    return 1;
+
+                return 0;
             }
         }
 
@@ -326,17 +362,21 @@ namespace ClassicUO.Game.UI.Gumps
         {
             WantUpdateSize = true;
 
-            int footer = _scrollArea.Y + _scrollArea.BottomBorderY - S(49);
+            int bottom = _scrollArea.Y + _scrollArea.BottomBorderY;
+            int footer = bottom - S(70);
             _bottomLine.X = (_scrollArea.Width - _bottomLine.Width) / 2;
             _bottomLine.Y = footer - _bottomLine.Height - S(4);
             _area.Height = Math.Max(0, _bottomLine.Y - _area.Y - S(4));
-            _skillsLabelSum.X = _scrollArea.Width - S(25) - _skillsLabelSum.Width;
-            _skillsLabelSum.Y = footer;
+            _skillsTotalBorder.X = _scrollArea.Width - S(16) - _skillsTotalBorder.Width;
+            _skillsTotalBorder.Y = bottom - S(4) - _skillsTotalBorder.Height;
+            _skillsTotalBackground.X = _skillsTotalBorder.X + (_skillsTotalBorder.Width - _skillsTotalBackground.Width) / 2;
+            _skillsTotalBackground.Y = _skillsTotalBorder.Y + (_skillsTotalBorder.Height - _skillsTotalBackground.Height) / 2;
+            CenterSkillsTotal();
             _newGroupButton.Y = footer + S(3);
             _resetGroups.X = S(23);
             _resetGroups.Y = footer + S(22);
             _checkReal.X = _checkCaps.X = _scrollArea.Width / 2;
-            _checkCaps.Y = _scrollArea.Y + _scrollArea.BottomBorderY - S(4) - _checkCaps.Height;
+            _checkCaps.Y = _skillsTotalBorder.Y - S(4) - _checkCaps.Height;
             _checkReal.Y = _checkCaps.Y - _checkReal.Height - S(2);
         }
 
@@ -412,9 +452,14 @@ namespace ClassicUO.Game.UI.Gumps
         private void SumTotalSkills()
         {
             _skillsLabelSum.Text = World.Player.Skills.Sum(s => _checkReal.IsChecked ? s.Base : s.Value).ToString("F1");
-            _skillsLabelSum.X = _scrollArea.Width - S(25) - _skillsLabelSum.Width;
+            CenterSkillsTotal();
         }
 
+        private void CenterSkillsTotal()
+        {
+            _skillsLabelSum.X = _skillsTotalBorder.X + (_skillsTotalBorder.Width - _skillsLabelSum.Width) / 2;
+            _skillsLabelSum.Y = _skillsTotalBorder.Y + (_skillsTotalBorder.Height - _skillsLabelSum.Height) / 2;
+        }
 
         private class SkillsGroupControl : Control
         {
@@ -554,6 +599,7 @@ namespace ClassicUO.Game.UI.Gumps
 
 
             public int Count => _skills.Count;
+            public string GroupName => _group.Name;
 
             public bool IsMinimized
             {
@@ -707,6 +753,7 @@ namespace ClassicUO.Game.UI.Gumps
                 _group.Name = text;
 
                 base.OnKeyboardReturn(textID, text);
+                _gump.SortGroupControls();
             }
 
             public override void OnKeyUp(SDL.SDL_Keycode key, SDL.SDL_Keymod mod)
