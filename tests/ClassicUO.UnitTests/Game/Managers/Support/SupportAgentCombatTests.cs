@@ -1,3 +1,4 @@
+using ClassicUO.Game.Data;
 using ClassicUO.Game.Managers.Support;
 using Xunit;
 
@@ -9,6 +10,18 @@ public class SupportAgentCombatTests
     private const int NORTH = 0;
     private const int EAST = 2;
     private const int SOUTH = 4;
+
+    [Theory]
+    [InlineData(NotorietyFlag.Enemy, true, true)]
+    [InlineData(NotorietyFlag.Enemy, false, false)]
+    [InlineData(NotorietyFlag.Murderer, true, true)]
+    [InlineData(NotorietyFlag.Gray, false, true)]
+    [InlineData(NotorietyFlag.Innocent, true, false)]
+    public void CombatIncludesOrangeEnemiesUnderTheRedSetting(NotorietyFlag notoriety, bool attackRed, bool expected)
+    {
+        var combat = new SupportCombatSettings { AttackRed = attackRed, AttackGray = true };
+        Assert.Equal(expected, SupportAgentManager.CanAttackNotoriety(notoriety, combat));
+    }
 
     [Theory]
     [InlineData("follow me")]

@@ -1057,13 +1057,16 @@ internal sealed class SupportAgentManager : IDisposable
     private static bool IsValidEnemy(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat) =>
         mobile.Distance <= combat.AttackRange && IsHostile(mobile, player, leaderSerial, combat);
 
-    /// <summary>Gray or red, alive, not human-bodied, and not the leader, the helper, a pet or a friend.</summary>
-    internal static bool IsHostile(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat)
+    /// <summary>An eligible monster whose notoriety is enabled in the helper's combat settings.</summary>
+    internal static bool IsHostile(Mobile mobile, PlayerMobile player, uint leaderSerial, SupportCombatSettings combat) =>
+        CanAttackNotoriety(mobile.NotorietyFlag, combat) && IsThreat(mobile, player, leaderSerial);
+
+    internal static bool CanAttackNotoriety(NotorietyFlag notoriety, SupportCombatSettings combat) => notoriety switch
     {
-        return ((combat.AttackGray && mobile.NotorietyFlag == NotorietyFlag.Gray)
-                || (combat.AttackRed && mobile.NotorietyFlag == NotorietyFlag.Murderer))
-            && IsThreat(mobile, player, leaderSerial);
-    }
+        NotorietyFlag.Gray => combat.AttackGray,
+        NotorietyFlag.Enemy or NotorietyFlag.Murderer => combat.AttackRed,
+        _ => false
+    };
 
     internal static bool IsThreat(Mobile mobile, PlayerMobile player, uint leaderSerial) =>
         mobile.NotorietyFlag is NotorietyFlag.Gray or NotorietyFlag.Murderer or NotorietyFlag.Enemy
