@@ -8,6 +8,7 @@ using ClassicUO.Game.GameObjects;
 using ClassicUO.Game.Managers.ShardSpells;
 using ClassicUO.Utility;
 using ClassicUO.Utility.Logging;
+using Microsoft.Xna.Framework;
 
 namespace ClassicUO.Game.Managers.Support;
 
@@ -121,6 +122,7 @@ internal sealed class SupportAgentManager : IDisposable
     private bool _attackConfirmed;
     // Kiting: a back-off episode starts when an enemy reaches the helper after it had made a gap.
     private bool _backingOff;
+    private Point? _combatRetreatDestination;
     private int _backOffCount;
     private long _backOffWindowStart;
     private long _holdGroundUntil;
@@ -192,12 +194,10 @@ internal sealed class SupportAgentManager : IDisposable
         SupportAgentSave settings = Settings;
 
         _pause.Refresh(settings);
-        if (!settings.Enabled || player.IsDead || _pause.Active)
+        if (!settings.Enabled || player.IsDead)
         {
             if (_wasEnabled)
                 Stop(player);
-            else if (_pause.Active && _warModeByAgent)
-                SetWarMode(player, false);
 
             return;
         }
@@ -285,7 +285,7 @@ internal sealed class SupportAgentManager : IDisposable
 
     internal void OnPetOrderCursor(CursorTarget cursor, TargetType targetType, bool claimed)
     {
-        if (claimed || !_petOrder.IsWaitingForCursor(Time.Ticks) || !_world.TargetManager.IsTargeting
+        if (_pause.Active || claimed || !_petOrder.IsWaitingForCursor(Time.Ticks) || !_world.TargetManager.IsTargeting
             || !TargetManager.IsLiveServerCursor(cursor, targetType)
             || targetType is not (TargetType.Harmful or TargetType.Neutral)
             || _settings is not { Enabled: true, Class: SupportClass.Ranger, RangerPetEnabled: true } settings
@@ -303,7 +303,7 @@ internal sealed class SupportAgentManager : IDisposable
 
     internal bool TryChestCursor(CursorTarget cursor, TargetType targetType)
     {
-        if (!_chestPicker.IsWaitingForCursor || _settings is not { Enabled: true, Class: SupportClass.Thief } settings
+        if (_pause.Active || !_chestPicker.IsWaitingForCursor || _settings is not { Enabled: true, Class: SupportClass.Thief } settings
             || _world.Player is not { IsDead: false } player)
             return false;
 
@@ -329,6 +329,16 @@ internal sealed class SupportAgentManager : IDisposable
     private void Tick(PlayerMobile player, SupportAgentSave settings, long now)
     {
         SupportClassSettings classSettings = settings.GetClassSettings(settings.Class);
+        if (_pause.Active)
+        {
+            // Leave the leader out of survival decisions so a hidden helper stays put.
+            if (_warModeByAgent)
+                SetWarMode(player, false);
+            if (!HandleEmergency(player, settings, classSettings, null, now))
+                MaintainOwnHealth(player, settings, classSettings, now);
+            return;
+        }
+
         Mobile? leader = GetLeader(settings);
         bool chestInterrupted = ChestApproachInterrupted(player, settings, leader, now);
         _chestPicker.CheckApproach(player, settings, leader, chestInterrupted, now);
@@ -359,6 +369,7 @@ internal sealed class SupportAgentManager : IDisposable
         // With a leader set but out of sight, wait for them rather than wander off fighting.
         if (settings.FollowingLeader && leader == null)
         {
+            EndCombatRetreat(player);
             StopMoving(player);
             SetWarMode(player, false);
             _status.Problem("leader", TazLang.Get("supportagent_status_noleader"));
@@ -370,6 +381,7 @@ internal sealed class SupportAgentManager : IDisposable
 
         if (settings.FollowingLeader && leader != null && (now < _followOverrideUntil || leader.Distance > settings.ActiveFollow.MaxLeaderDistance))
         {
+            EndCombatRetreat(player);
             _currentEnemy = 0;
             SetWarMode(player, false);
             FollowLeader(player, leader, settings);
@@ -379,6 +391,7 @@ internal sealed class SupportAgentManager : IDisposable
         if (canAttack && settings.ActiveCombat.Enabled && Fight(player, leader, settings, now))
             return;
 
+        EndCombatRetreat(player);
         _currentEnemy = 0;
         SetWarMode(player, false);
 
@@ -446,6 +459,7 @@ internal sealed class SupportAgentManager : IDisposable
         if (!_retreating && health <= emergency.EmergencyHealth)
         {
             _retreating = true;
+            EndCombatRetreat(player);
             _currentEnemy = 0;
             StopMoving(player);
             SetWarMode(player, false);
@@ -609,22 +623,35 @@ internal sealed class SupportAgentManager : IDisposable
     /// Cures poisoned group members. One who is also badly hurt gets a heal first: strong poison can resist the cure
     /// several times, and the patient keeps losing health meanwhile.
     /// </summary>
+    private void MaintainOwnHealth(PlayerMobile player, SupportAgentSave settings, SupportClassSettings classSettings, long now)
+    {
+        if (TryCureMember(player, classSettings, null, player, now)
+            || TryUseRole(classSettings, SupportRole.LowHealth, player, null, player, now))
+            return;
+
+        if (HealthPercent(player) < settings.HealThreshold)
+            TryUseRole(classSettings, SupportRole.Heal, player, null, player, now);
+    }
+
     private bool TryCure(PlayerMobile player, SupportClassSettings classSettings, Mobile? leader, long now)
     {
         foreach (Mobile member in _group)
-        {
-            if (!member.IsPoisoned)
-                continue;
-
-            if (HealthPercent(member) < POISONED_HEAL_FIRST_PERCENT
-                && TryUseRole(classSettings, SupportRole.Heal, player, leader, member, now))
+            if (TryCureMember(player, classSettings, leader, member, now))
                 return true;
-
-            if (TryUseRole(classSettings, SupportRole.Cure, player, leader, member, now))
-                return true;
-        }
 
         return false;
+    }
+
+    private bool TryCureMember(PlayerMobile player, SupportClassSettings classSettings, Mobile? leader, Mobile member, long now)
+    {
+        if (!member.IsPoisoned)
+            return false;
+
+        if (HealthPercent(member) < POISONED_HEAL_FIRST_PERCENT
+            && TryUseRole(classSettings, SupportRole.Heal, player, leader, member, now))
+            return true;
+
+        return TryUseRole(classSettings, SupportRole.Cure, player, leader, member, now);
     }
 
     /// <summary>Heals the group member in most need below the heal threshold; see <see cref="HealNeed" />.</summary>
@@ -873,7 +900,12 @@ internal sealed class SupportAgentManager : IDisposable
         _currentEnemy = enemy?.Serial ?? 0;
 
         if (enemy == null)
-            return false;
+        {
+            // Finish backing off even if a step carries the helper beyond attack range.
+            if (combat.KeepDistance && _backingOff)
+                KeepDistance(player, leader, settings, now);
+            return combat.KeepDistance && _backingOff;
+        }
 
         if (enemy.Serial != previousEnemy)
             _status.Show(TazLang.Get("supportagent_status_attacking", [MobileName(enemy)]), SupportStatus.HUE_COMBAT);
@@ -883,7 +915,9 @@ internal sealed class SupportAgentManager : IDisposable
 
         // War mode stays on while backing off, so the helper shoots as soon as it stops.
         if (combat.KeepDistance)
-            KeepDistance(player, enemy, leader, settings, now);
+            KeepDistance(player, leader, settings, now);
+        else
+            EndCombatRetreat(player);
 
         return Attack(player, enemy, combat, now);
     }
@@ -892,11 +926,16 @@ internal sealed class SupportAgentManager : IDisposable
     /// Backs away from an enemy that got too close, unless it keeps catching up: then the helper holds its ground
     /// for a while, because a ranged fighter that only ever retreats never gets a shot off.
     /// </summary>
-    private void KeepDistance(PlayerMobile player, Mobile enemy, Mobile? leader, SupportAgentSave settings, long now)
+    private void KeepDistance(PlayerMobile player, Mobile? leader, SupportAgentSave settings, long now)
     {
-        if (enemy.Distance > settings.ActiveCombat.MeleeDangerRange)
+        SupportCombatSettings combat = settings.ActiveCombat;
+        int range = Math.Max(combat.MeleeDangerRange + 1, combat.PreferredMinRange);
+        Mobile? threat = FindNearestEnemy(player, settings.LeaderSerial, combat, now,
+            dangerRange: _backingOff ? range - 1 : combat.MeleeDangerRange);
+
+        if (threat == null)
         {
-            _backingOff = false;
+            EndCombatRetreat(player);
             return;
         }
 
@@ -916,14 +955,24 @@ internal sealed class SupportAgentManager : IDisposable
             {
                 _backOffCount = 0;
                 _holdGroundUntil = now + HOLD_GROUND_MS;
-                StopMoving(player);
+                EndCombatRetreat(player);
                 _status.Show(TazLang.Get("supportagent_status_holdground"), SupportStatus.HUE_COMBAT);
                 return;
             }
         }
 
         _status.Show(TazLang.Get("supportagent_status_backingoff"), SupportStatus.HUE_COMBAT);
-        MoveAwayFrom(player, enemy, leader, settings, settings.ActiveCombat.PreferredMinRange, now);
+        MoveAwayFrom(player, threat, leader, settings, range, now, combatRetreat: true);
+    }
+
+    private void EndCombatRetreat(PlayerMobile player)
+    {
+        if (_combatRetreatDestination is Point destination && player.Pathfinder.AutoWalking
+            && player.Pathfinder.EndPoint == destination)
+            player.Pathfinder.StopAutoWalk();
+
+        _combatRetreatDestination = null;
+        _backingOff = false;
     }
 
     /// <summary>
@@ -1084,10 +1133,12 @@ internal sealed class SupportAgentManager : IDisposable
         Mobile? leader,
         SupportAgentSave settings,
         int range,
-        long now
+        long now,
+        bool combatRetreat = false
     )
     {
         if (now < _nextRetreatPath || (player.Pathfinder.AutoWalking && _retreatEnemy == enemy.Serial
+            && (!combatRetreat || player.Pathfinder.EndPoint == _combatRetreatDestination)
             && Math.Max(Math.Abs(enemy.X - _retreatX), Math.Abs(enemy.Y - _retreatY)) <= FOLLOW_REPATH_TILES))
             return;
 
@@ -1108,7 +1159,7 @@ internal sealed class SupportAgentManager : IDisposable
             LeaderY = stayNearLeader ? leader!.Y : 0,
             // One tile inside the catch-up distance, so the retreat itself never triggers a catch-up.
             LeaderLimit = Math.Max(1, settings.ActiveFollow.MaxLeaderDistance - 1),
-            Step = Math.Max(MIN_RETREAT_STEP, range - enemy.Distance)
+            Step = Math.Max(combatRetreat ? 1 : MIN_RETREAT_STEP, range - enemy.Distance)
         };
 
         int tried = 0;
@@ -1124,8 +1175,12 @@ internal sealed class SupportAgentManager : IDisposable
             int targetX = player.X + DIRECTION_X[direction] * plan.Step;
             int targetY = player.Y + DIRECTION_Y[direction] * plan.Step;
 
-            if (player.Pathfinder.WalkTo(targetX, targetY, player.Z, 1))
+            // A one-tile path with tolerance 1 can complete without taking a step.
+            if (player.Pathfinder.WalkTo(targetX, targetY, player.Z, combatRetreat ? 0 : 1))
             {
+                if (combatRetreat)
+                    _combatRetreatDestination = player.Pathfinder.EndPoint;
+
                 Log.Debug("Support Agent started a retreat path.");
                 return;
             }
@@ -1282,6 +1337,7 @@ internal sealed class SupportAgentManager : IDisposable
         _ignoredEnemies.Clear();
         _meditation.Reset();
         _backingOff = false;
+        _combatRetreatDestination = null;
         _backOffCount = 0;
         _holdGroundUntil = 0;
         _castUntil = 0;
@@ -1414,7 +1470,21 @@ internal sealed class SupportAgentManager : IDisposable
             if (wasPaused != _pause.Active && _world.Player is { } player)
             {
                 if (_pause.Active)
-                    Stop(player);
+                {
+                    if (_retreating)
+                    {
+                        // Preserve an emergency already in progress, and stop any movement toward the leader.
+                        StopMoving(player);
+                        _followRequested = _healRequested = _blessRequested = false;
+                        _followOverrideUntil = 0;
+                        _chestPicker.Reset(player);
+                        _petOrder.Reset();
+                    }
+                    else
+                    {
+                        Stop(player);
+                    }
+                }
                 GameActions.Say(TazLang.Get(_pause.Active ? "supportagent_pause_reply" : "supportagent_resumed"));
             }
             return;

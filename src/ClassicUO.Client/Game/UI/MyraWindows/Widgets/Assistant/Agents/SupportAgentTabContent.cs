@@ -353,7 +353,9 @@ internal static class SupportAgentTabContent
         row.Widgets.Add(Number(TazLang.Get("supportagent_followoverride"), commands.FollowOverrideMs, v => commands.FollowOverrideMs = Math.Max(0, v)));
 
         var pauseRow = Row();
-        pauseRow.Widgets.Add(Text(TazLang.Get("supportagent_pausecommand"), commands.PauseCommand, v => commands.PauseCommand = v));
+        pauseRow.Widgets.Add(Text(
+            TazLang.Get("supportagent_pausecommand"), commands.PauseCommand, v => commands.PauseCommand = v,
+            TazLang.Get("supportagent_pausecommand_tooltip")));
         pauseRow.Widgets.Add(Text(TazLang.Get("supportagent_resumecommand"), commands.ResumeCommand, v => commands.ResumeCommand = v));
         return new VisualContainer(new VisualContainerProps { LabelText = TazLang.Get("supportagent_commands") }, row, pauseRow);
     }
@@ -527,13 +529,15 @@ internal static class SupportAgentTabContent
     private static Widget Number(string label, int value, Action<int> onChanged) =>
         new LabeledIntegerInput(label, value, onChanged) { InputBoxMinWidth = SMALL_INPUT_WIDTH };
 
-    private static Widget Text(string label, string value, Action<string> onChanged)
+    private static Widget Text(string label, string value, Action<string> onChanged, string? tooltip = null)
     {
-        var box = new MyraInputBox { Text = value, MinWidth = TEXT_INPUT_WIDTH };
+        var box = new MyraInputBox { Text = value, MinWidth = TEXT_INPUT_WIDTH, Tooltip = tooltip };
         box.TextChangedByUser += (_, _) => onChanged(box.Text ?? "");
 
         var row = new HorizontalStackPanel { Spacing = 4 };
-        row.Widgets.Add(Label(label));
+        var caption = Label(label);
+        caption.Tooltip = tooltip;
+        row.Widgets.Add(caption);
         row.Widgets.Add(box);
         return row;
     }
