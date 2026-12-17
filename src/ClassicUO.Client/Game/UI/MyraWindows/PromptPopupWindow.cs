@@ -5,6 +5,7 @@ using ClassicUO.Game.Managers;
 using ClassicUO.Game.UI.Controls;
 using ClassicUO.Game.UI.MyraWindows.Widgets;
 using ClassicUO.Network;
+using Microsoft.Xna.Framework.Input;
 using Myra.Graphics2D;
 using Myra.Graphics2D.UI;
 
@@ -82,10 +83,10 @@ public class PromptPopupWindow : MyraControl
 
         layout.Widgets.Add(new MyraLabel(message, MyraLabel.TextStyle.P));
 
-        _inputBox = new MyraInputBox { Width = 300, HintText = hintText, Text = defaultValue ?? string.Empty };
+        _inputBox = new PromptInputBox { Width = 300, HintText = hintText, Text = defaultValue ?? string.Empty };
         _inputBox.KeyDown += (s, e) =>
         {
-            if (e.Data == Microsoft.Xna.Framework.Input.Keys.Enter)
+            if (e.Data == Keys.Enter)
             {
                 Submit();
             }
@@ -118,6 +119,17 @@ public class PromptPopupWindow : MyraControl
     {
         _onCancel?.Invoke();
         _disposeRequested = true;
+    }
+
+    private sealed class PromptInputBox : MyraInputBox
+    {
+        public override void OnKeyDown(Keys key)
+        {
+            // Myra's duplicate shortcut can insert a newline even in a single-line box.
+            // The ordinary 'd' character arrives separately through OnChar.
+            if (key != Keys.D)
+                base.OnKeyDown(key);
+        }
     }
 
     private static MyraCheckButton BuildDisablePopupCheckbox() =>

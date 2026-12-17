@@ -35,6 +35,7 @@ using Myra;
 using SDL3;
 using static SDL3.SDL;
 using Keyboard = ClassicUO.Input.Keyboard;
+using Keys = Microsoft.Xna.Framework.Input.Keys;
 using Mouse = ClassicUO.Input.Mouse;
 using ClassicUO.Game.Managers.Launcher;
 using ClassicUO.Game.UI.MyraWindows;
@@ -249,6 +250,7 @@ namespace ClassicUO
             MyraEnvironment.Game = this;
             MyraEnvironment.SetMouseCursorFromWidget = false;
             MyraEnvironment.MouseInfoGetter = Mouse.GetMyraMouseInfo;
+            MyraEnvironment.DownKeysGetter = GetMyraKeys;
             MyraEnvironment.DefaultDebugFont = TrueTypeLoader.Instance.GetFont(EmbeddedFontNames.ROBOTO, 16);
             MyraStyle.SetDefault(); //Must occur after png loading
 
@@ -282,6 +284,21 @@ namespace ClassicUO
             Console.WriteLine("                             READY");
             Console.WriteLine("|--------------------------------------------------------------|");
 #endif
+        }
+
+        private static void GetMyraKeys(bool[] keys)
+        {
+            MyraEnvironment.DefaultDownKeysGetter(keys);
+
+            // A modifier released in a detached window may never reach FNA's game key state.
+            // Read SDL's current modifiers so Myra doesn't treat ordinary typing as shortcuts.
+            SDL_Keymod mods = SDL_GetModState();
+            keys[(int)Keys.LeftControl] = (mods & SDL_Keymod.SDL_KMOD_LCTRL) != 0;
+            keys[(int)Keys.RightControl] = (mods & SDL_Keymod.SDL_KMOD_RCTRL) != 0;
+            keys[(int)Keys.LeftShift] = (mods & SDL_Keymod.SDL_KMOD_LSHIFT) != 0;
+            keys[(int)Keys.RightShift] = (mods & SDL_Keymod.SDL_KMOD_RSHIFT) != 0;
+            keys[(int)Keys.LeftAlt] = (mods & SDL_Keymod.SDL_KMOD_LALT) != 0;
+            keys[(int)Keys.RightAlt] = (mods & SDL_Keymod.SDL_KMOD_RALT) != 0;
         }
 
         private void OnVoiceTextRecognized(string text)
