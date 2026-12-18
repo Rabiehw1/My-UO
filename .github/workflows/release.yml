@@ -12,13 +12,14 @@ on:
     types: [completed]
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
   cancel-in-progress: false
 
 env:
+  MYUO_UPDATE_PUBLIC_SPKI: ${{ vars.MYUO_UPDATE_PUBLIC_SPKI }}
   PROJECT_PATH: src/ClassicUO.Client/ClassicUO.Client.csproj
   OUTPUT_PATH: build/dist
   PACKAGE_NAME: LordBritishKW-win-x64
@@ -37,7 +38,7 @@ jobs:
       version: ${{ steps.version.outputs.VERSION }}
       sha: ${{ steps.version.outputs.SHA }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
@@ -65,12 +66,16 @@ jobs:
           echo "SHA=$SHA" >> "$GITHUB_OUTPUT"
 
   build:
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.package.outputs.digest }}
+      source: ${{ steps.package.outputs.source }}
     needs: version
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.version.outputs.sha }}
 
@@ -81,12 +86,18 @@ jobs:
           git submodule update --init --recursive
 
       - name: Setup .NET 10
-        uses: actions/setup-dotnet@v5
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: 10
 
-      - name: Publish
-        run: dotnet publish ${{ env.PROJECT_PATH }} -c Release -r win-x64 -o ${{ env.OUTPUT_PATH }} -p:Version=${{ env.VERSION }}
+      - name: Test the release build
+        shell: bash
+        run: |
+          [[ "$MYUO_UPDATE_PUBLIC_SPKI" =~ ^[A-Za-z0-9+/]+=*$ ]] || { echo "::error::Missing public verification key"; exit 1; }
+          dotnet test tests/ClassicUO.UnitTests -c Release -r win-x64 -p:Version="$VERSION"
+
+      - name: Package the tested build
+        run: dotnet publish --no-build ${{ env.PROJECT_PATH }} -c Release -r win-x64 -o ${{ env.OUTPUT_PATH }} -p:Version=${{ env.VERSION }}
 
       - name: Write release marker
         shell: bash
@@ -96,28 +107,52 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path "${env:OUTPUT_PATH}/*" -DestinationPath "${env:PACKAGE_NAME}.zip"
 
-      - uses: actions/upload-artifact@v4
+      - id: package
+        shell: bash
+        run: |
+          cmp tests/ClassicUO.UnitTests/bin/Release/net10.0/win-x64/LordBritishKW.dll "$OUTPUT_PATH/LordBritishKW.dll"
+          echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$PACKAGE_NAME.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ env.PACKAGE_NAME }}
           path: ${{ env.PACKAGE_NAME }}.zip
           retention-days: 3
 
   publish:
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.source == needs.version.outputs.sha
+    environment: production
+    permissions:
+      contents: write
     needs: [version, build]
     runs-on: ubuntu-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
       SHA: ${{ needs.version.outputs.sha }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ needs.version.outputs.sha }}
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
           path: artifacts
+
+      - name: Verify source and sign tested artifact
+        shell: bash
+        working-directory: artifacts
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.digest }}
+          UPDATE_SIGNING_PEM: ${{ secrets.UPDATE_SIGNING_PEM }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$SHA"
+          test "$(git ls-remote --exit-code origin refs/heads/main | cut -f1)" = "$SHA"
+          bash ../tools/sign-release.sh
 
       - name: Write release notes
         shell: bash
@@ -134,6 +169,8 @@ jobs:
           cat notes.md
 
       - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           MAIN_SHA="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
@@ -141,7 +178,7 @@ jobs:
             echo "::notice::Skipping release because a newer commit is on main."
             exit 0
           fi
-          gh release create "v$VERSION" artifacts/*/*.zip \
+          gh release create "v$VERSION" artifacts/"$PACKAGE_NAME.zip" artifacts/manifest.txt artifacts/manifest.sig \
             --target "$SHA" \
             --title "LordBritishKW Client $VERSION" \
             --notes-file notes.md \
