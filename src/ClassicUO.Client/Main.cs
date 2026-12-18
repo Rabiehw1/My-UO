@@ -42,7 +42,21 @@ namespace ClassicUO
 
         public static void Boot(UnmanagedAssistantHost pluginHost, string[] args)
         {
-            if (pluginHost == null && Game.Managers.Updates.UpdateInstaller.RecoverOnStartup(CUOEnviroment.ExecutablePath))
+            bool restored;
+            try
+            {
+                restored = Game.Managers.Updates.UpdateInstaller.RecoverOnStartup(CUOEnviroment.ExecutablePath);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                string message = $"Unable to start safely. {e.Message}";
+                Console.Error.WriteLine(message);
+                if (OperatingSystem.IsWindows())
+                    Client.ShowErrorMessage(message);
+                return;
+            }
+
+            if (restored)
             {
                 var restart = ClientProcess.CreateStartInfo();
                 foreach (string arg in args)

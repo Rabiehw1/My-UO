@@ -65,7 +65,7 @@ internal static class UpdateInstaller
         CancellationToken cancellationToken
     )
     {
-        string stagingDirectory = Path.Combine(Path.GetTempPath(), $"{ClientBranding.SHORT_NAME}_update_{Guid.NewGuid():N}");
+        string stagingDirectory = Path.Combine(installDirectory, $".update-stage-{Guid.NewGuid():N}");
         string zipPath = Path.Combine(stagingDirectory, "update.zip");
         string extractedDirectory = Path.Combine(stagingDirectory, "files");
 
@@ -78,16 +78,19 @@ internal static class UpdateInstaller
             ZipFile.ExtractToDirectory(zipPath, extractedDirectory);
             using var installLock = CrossProcessPathLock.TryAcquire(installDirectory, TimeSpan.Zero)
                 ?? throw new IOException(TazLang.Get("launcher_update_busy"));
+            RecoverPendingUpdate(installDirectory);
             string marker = Path.Combine(installDirectory, "v.txt");
             string pendingMarker = Path.Combine(installDirectory, PendingUpdateMarker);
-            if (!File.Exists(pendingMarker) && File.Exists(marker)
+            if (File.Exists(marker)
                 && Version.TryParse(File.ReadAllText(marker).Trim(), out Version? installed)
                 && installed >= update.Version)
                 return;
 
-            RecoverPendingUpdate(installDirectory);
             PrepareRecovery(extractedDirectory, installDirectory);
-            File.WriteAllText(pendingMarker, update.Version.ToString());
+            // Publish the journal only after every backup is ready. Deleting it commits the swap.
+            string prepared = Path.Combine(stagingDirectory, "prepared");
+            File.WriteAllText(prepared, $"replacing\n{File.ReadAllText(marker).Trim()}\n{update.Version}");
+            File.Move(prepared, pendingMarker);
             try
             {
                 ReplaceFiles(extractedDirectory, installDirectory);
@@ -116,6 +119,7 @@ internal static class UpdateInstaller
         string backups = Path.Combine(recovery, "files");
         Directory.CreateDirectory(backups);
         var newFiles = new List<string>();
+        var oldFiles = new List<string>();
 
         foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {
@@ -131,56 +135,48 @@ internal static class UpdateInstaller
                 string backup = Path.Combine(backups, relative);
                 Directory.CreateDirectory(Path.GetDirectoryName(backup)!);
                 File.Copy(target, backup);
+                oldFiles.Add(relative);
             }
         }
 
         File.WriteAllLines(Path.Combine(recovery, "new-files.txt"), newFiles);
-        File.WriteAllText(Path.Combine(recovery, "Restore.ps1"), """
-            $ErrorActionPreference = 'Stop'
-            $install = Split-Path -Parent $PSScriptRoot
-            $marker = Join-Path $install '.update-in-progress'
-            if (!(Test-Path -LiteralPath $marker)) { return }
-            $files = Join-Path $PSScriptRoot 'files'
-            foreach ($relative in Get-Content -LiteralPath (Join-Path $PSScriptRoot 'new-files.txt')) {
-                $target = Join-Path $install $relative
-                if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force }
-            }
-            Get-ChildItem -LiteralPath $files -File -Recurse -Force | ForEach-Object {
-                $target = Join-Path $install $_.FullName.Substring($files.Length + 1)
-                [System.IO.File]::Copy($_.FullName, $target, $true)
-            }
-            Remove-Item -LiteralPath $marker
-            """);
-        File.WriteAllText(Path.Combine(recovery, "restore.sh"), """
-            #!/bin/sh
-            set -eu
-            cd -- "$(dirname -- "$0")/.."
-            [ -f .update-in-progress ] || exit 0
-            while IFS= read -r file; do
-                rm -f -- "./$file"
-            done < .update-recovery/new-files.txt
-            cp -pR .update-recovery/files/. .
-            rm -- .update-in-progress
-            """);
+        File.WriteAllLines(Path.Combine(recovery, "old-files.txt"), oldFiles);
     }
 
     private static bool IsRecoveryPath(string relative)
     {
         string top = relative.Split(Path.DirectorySeparatorChar)[0];
-        return top.Equals(RecoveryDirectory, StringComparison.OrdinalIgnoreCase)
+        return relative.IndexOfAny(['\r', '\n']) >= 0
+            || top.StartsWith(".update-stage-", StringComparison.OrdinalIgnoreCase)
+            || top.Equals(RecoveryDirectory, StringComparison.OrdinalIgnoreCase)
             || top.Equals(PendingUpdateMarker, StringComparison.OrdinalIgnoreCase)
             || relative.EndsWith(BACKUP_SUFFIX, StringComparison.OrdinalIgnoreCase);
     }
 
-    internal static bool RecoverOnStartup(string install)
+    internal static bool RecoverOnStartup(string install, TimeSpan? wait = null)
     {
-        if (!File.Exists(Path.Combine(install, PendingUpdateMarker)))
-            return false;
+        // Do not peek at the marker before acquiring the same mutex used by installation.
+        using var lease = CrossProcessPathLock.TryAcquire(install, wait ?? TimeSpan.FromSeconds(5))
+            ?? throw new IOException("An update is still in progress. Please try starting the client again shortly.");
 
-        using var lease = CrossProcessPathLock.TryAcquire(install, TimeSpan.FromSeconds(5))
-            ?? throw new IOException("An update is still in progress.");
+        try
+        {
+            return RecoverPendingUpdate(install);
+        }
+        catch (Exception e)
+        {
+            Log.Error($"Updater: recovery failed, retaining backups - {e}");
+            throw;
+        }
+    }
 
-        return RecoverPendingUpdate(install);
+    private static string CheckedPath(string root, string relative)
+    {
+        string target = Path.GetFullPath(relative, root);
+        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar)
+            || Path.GetRelativePath(root, target) != relative || IsRecoveryPath(relative))
+            throw new InvalidDataException("Invalid update recovery file path.");
+        return target;
     }
 
     private static bool RecoverPendingUpdate(string install)
@@ -189,26 +185,49 @@ internal static class UpdateInstaller
         string recovery = Path.Combine(install, RecoveryDirectory);
         string manifest = Path.Combine(recovery, "new-files.txt");
         string backups = Path.Combine(recovery, "files");
-        if (!File.Exists(marker) || !File.Exists(manifest) || !Directory.Exists(backups))
-            return false;
-
-        foreach (string relative in File.ReadLines(manifest))
+        string[] state;
+        try
         {
-            string target = Path.GetFullPath(relative, install);
-            if (Path.IsPathRooted(relative) || Path.GetRelativePath(install, target) != relative || IsRecoveryPath(relative))
-                throw new InvalidDataException("Invalid update recovery file path.");
+            state = File.ReadAllLines(marker);
+        }
+        catch (FileNotFoundException)
+        {
+            return false;
+        }
 
+        // Earlier clients wrote only the target version. Both formats mean rollback is pending.
+        bool legacy = state.Length == 1 && Version.TryParse(state[0], out _);
+        if (!legacy && (state.Length != 3 || state[0] != "replacing" ||
+            !Version.TryParse(state[1], out _) || !Version.TryParse(state[2], out _)))
+            throw new InvalidDataException("Unrecognized update state. Backups retained.");
+
+        string[] newFiles = File.ReadAllLines(manifest);
+        var restore = new List<(string Backup, string Target)>();
+        IEnumerable<string> oldFiles = legacy
+            ? System.Linq.Enumerable.Select(Directory.GetFiles(backups, "*", SearchOption.AllDirectories),
+                path => Path.GetRelativePath(backups, path))
+            : File.ReadAllLines(Path.Combine(recovery, "old-files.txt"));
+        foreach (string relative in oldFiles)
+        {
+            string backup = CheckedPath(backups, relative);
+            if (!File.Exists(backup) || IsPreserved(relative))
+                throw new InvalidDataException($"Missing or invalid backup: {relative}");
+            restore.Add((backup, CheckedPath(install, relative)));
+        }
+
+        foreach (string relative in newFiles)
+        {
+            string target = CheckedPath(install, relative);
             if (File.Exists(target))
                 MoveAside(target);
         }
 
-        foreach (string backup in Directory.EnumerateFiles(backups, "*", SearchOption.AllDirectories))
+        foreach (var (backup, target) in restore)
         {
-            string target = Path.Combine(install, Path.GetRelativePath(backups, backup));
-            if (File.Exists(target))
-                MoveAside(target);
-
-            File.Copy(backup, target);
+            // Keep the recovery copy immutable until the entire transaction has succeeded.
+            string staged = Path.Combine(recovery, "restore.tmp");
+            File.Copy(backup, staged, overwrite: true);
+            Swap(staged, target);
         }
 
         File.Delete(marker);
@@ -288,37 +307,40 @@ internal static class UpdateInstaller
         }
     }
 
-    /// <summary>Copies every file from <paramref name="sourceDirectory" /> over the install, rolling back on failure.</summary>
+    /// <summary>Consumes staged files under the install lock. The caller owns journal rollback.</summary>
     internal static void ReplaceFiles(string sourceDirectory, string installDirectory)
     {
-        var swapped = new List<(string Target, string? Backup)>();
-
-        try
+        foreach (string sourceFile in Directory.GetFiles(sourceDirectory, "*", SearchOption.AllDirectories))
         {
-            foreach (string sourceFile in Directory.EnumerateFiles(sourceDirectory, "*", SearchOption.AllDirectories))
+            string relativePath = Path.GetRelativePath(sourceDirectory, sourceFile);
+            string targetFile = Path.Combine(installDirectory, relativePath);
+            if (File.Exists(targetFile) && IsPreserved(relativePath))
+                continue;
+
+            Directory.CreateDirectory(Path.GetDirectoryName(targetFile)!);
+            Swap(sourceFile, targetFile);
+        }
+
+        EnsureExecutable(Environment.ProcessPath, installDirectory);
+    }
+
+    private static void Swap(string staged, string target)
+    {
+        if (File.Exists(target))
+        {
+            try
             {
-                string relativePath = Path.GetRelativePath(sourceDirectory, sourceFile);
-                string targetFile = Path.Combine(installDirectory, relativePath);
-                bool exists = File.Exists(targetFile);
-
-                if (exists && IsPreserved(relativePath))
-                    continue;
-
-                Directory.CreateDirectory(Path.GetDirectoryName(targetFile)!);
-
-                string? backup = exists ? MoveAside(targetFile) : null;
-                swapped.Add((targetFile, backup));
-                File.Copy(sourceFile, targetFile);
+                File.Replace(staged, target, target + BACKUP_SUFFIX);
+                return;
             }
-
-            EnsureExecutable(Environment.ProcessPath, installDirectory);
+            catch (Exception e) when (OperatingSystem.IsWindows() && (e is IOException or UnauthorizedAccessException)
+                && File.Exists(staged) && File.Exists(target))
+            {
+                // Running Windows binaries may allow rename but deny replacement.
+                MoveAside(target);
+            }
         }
-        catch (Exception e)
-        {
-            Log.Error($"Updater: install failed, restoring previous files - {e}");
-            Restore(swapped);
-            throw;
-        }
+        File.Move(staged, target);
     }
 
     /// <summary>Renames <paramref name="file" /> out of the way and returns its new path.</summary>
@@ -345,27 +367,6 @@ internal static class UpdateInstaller
 
         File.Move(file, backup);
         return backup;
-    }
-
-    private static void Restore(List<(string Target, string? Backup)> swapped)
-    {
-        for (int i = swapped.Count - 1; i >= 0; i--)
-        {
-            (string target, string? backup) = swapped[i];
-
-            try
-            {
-                if (File.Exists(target))
-                    File.Delete(target);
-
-                if (backup != null)
-                    File.Move(backup, target);
-            }
-            catch (Exception e)
-            {
-                Log.Error($"Updater: could not restore '{target}': {e.Message}");
-            }
-        }
     }
 
     private static bool IsPreserved(string relativePath)

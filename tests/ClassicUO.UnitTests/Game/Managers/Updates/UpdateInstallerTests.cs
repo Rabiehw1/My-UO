@@ -2,6 +2,8 @@
 
 using System;
 using System.IO;
+using System.Threading;
+using ClassicUO.Configuration;
 using ClassicUO.Game.Managers.Updates;
 using FluentAssertions;
 using Xunit;
@@ -26,6 +28,36 @@ public sealed class UpdateInstallerTests : IDisposable
     {
         if (Directory.Exists(_root))
             Directory.Delete(_root, true);
+    }
+
+    [Fact]
+    public void StartupWaitsForInstallEvenBeforeMarkerExists()
+    {
+        using var lease = CrossProcessPathLock.TryAcquire(_install, TimeSpan.Zero);
+        Assert.NotNull(lease);
+        Exception? error = null;
+        var startup = new Thread(() => error = Record.Exception(() =>
+            UpdateInstaller.RecoverOnStartup(_install, TimeSpan.Zero)));
+        startup.Start();
+        startup.Join();
+        Assert.IsType<IOException>(error);
+    }
+
+    [Fact]
+    public void IncompleteBackupBlocksRecoveryAndRetainsJournal()
+    {
+        Write(_install, ".update-in-progress", "replacing\n30.0.0\n30.0.1");
+        Write(_install, ".update-recovery/old-files.txt", "app.dll");
+        Write(_install, ".update-recovery/new-files.txt", "added.dll");
+        Write(_install, "added.dll", "added");
+        Assert.Throws<InvalidDataException>(() => UpdateInstaller.RecoverOnStartup(_install));
+        Assert.True(File.Exists(Path.Combine(_install, ".update-in-progress")));
+        Assert.True(File.Exists(Path.Combine(_install, "added.dll")));
+        Write(_install, ".update-recovery/files/app.dll", "previous");
+        Assert.True(UpdateInstaller.RecoverOnStartup(_install));
+        Assert.False(UpdateInstaller.RecoverOnStartup(_install));
+        Assert.Equal("previous", Read(_install, "app.dll"));
+        Assert.False(File.Exists(Path.Combine(_install, "added.dll")));
     }
 
     [Fact]
