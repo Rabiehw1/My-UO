@@ -62,6 +62,7 @@ namespace ClassicUO.LegionScripting
         internal readonly World World = Client.UnitTestingActive ? new World() : Client.Game.UO.World;
         private Item _backpack;
         private bool _keyboardHooked;
+        private long _preTargetRequest;
         private readonly ScriptFile _scriptFile;
         private readonly System.Threading.Lock _hookLock = new();
 
@@ -332,7 +333,11 @@ namespace ClassicUO.LegionScripting
             // shake it fired, outlive the script by design - with the script gone there is nothing
             // left that could take either down. Enqueued without the cancellation token, since by
             // here the script is already cancelled and this still has to run.
-            MainThreadQueue.EnqueueAction(() => ScreenOverlayManager.Instance.StopScriptedByOwner(this));
+            MainThreadQueue.EnqueueAction(() =>
+            {
+                TargetManager.NextAutoTarget.Cancel(this, _preTargetRequest);
+                ScreenOverlayManager.Instance.StopScriptedByOwner(this);
+            });
             ScreenShake.Viewport.CancelByOwner(this);
             ScreenShake.Window.CancelByOwner(this);
 
@@ -3275,7 +3280,8 @@ namespace ClassicUO.LegionScripting
                     break;
             }
 
-            TargetManager.SetAutoTarget(serial, type);
+            TargetManager.SetAutoTarget(serial, type, owner: this);
+            _preTargetRequest = TargetManager.NextAutoTarget.RequestId;
         });
 
         /// <summary>

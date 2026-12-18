@@ -1130,6 +1130,7 @@ namespace ClassicUO.Game
             Light.Personal = Light.RealPersonal = 0;
             ClientLockedFeatures.SetFlags(0);
             Party?.Clear();
+            Managers.TargetManager.NextAutoTarget.Clear();
             TargetManager.LastAttack = 0;
             MessageManager.PromptData = default;
             _effectManager.Clear();

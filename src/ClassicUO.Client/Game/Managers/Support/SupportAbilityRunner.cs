@@ -33,7 +33,7 @@ internal sealed class SupportAbilityRunner
     private readonly HashSet<uint> _seenItems = new();
     private readonly PendingGumpButton _pendingGump;
     private uint _targetSerial;
-    private long _targetExpiry;
+    private long _targetRequest;
     private int _generation;
     private bool _waitingForBook;
     private long _retryAt;
@@ -47,7 +47,7 @@ internal sealed class SupportAbilityRunner
 
     private bool OwnsTarget => _targetSerial != 0 && TargetManager.NextAutoTarget.IsSet
         && TargetManager.NextAutoTarget.TargetSerial == _targetSerial
-        && TargetManager.NextAutoTarget.ExpiresAt == _targetExpiry;
+        && TargetManager.NextAutoTarget.RequestId == _targetRequest;
 
     #endregion
 
@@ -127,7 +127,7 @@ internal sealed class SupportAbilityRunner
         {
             SupportActionType.UseItemAndGumpButton => UseItemAndPressButton(ability, now),
             SupportActionType.UseItem => UseItem(ability, targetSerial),
-            SupportActionType.Bandage => targetSerial != 0 && GameActions.UseBandageOnTarget(_world, targetSerial, TARGET_CURSOR_GRACE_MS),
+            SupportActionType.Bandage => targetSerial != 0 && GameActions.UseBandageOnTarget(_world, targetSerial, TARGET_CURSOR_GRACE_MS, this),
             SupportActionType.Say => Say(ability),
             SupportActionType.Meditate => Meditate(),
             SupportActionType.Hide => Hide(),
@@ -163,7 +163,7 @@ internal sealed class SupportAbilityRunner
             && SpellVisualRangeManager.Instance.LastCastFailedTick <= started + _spellResponseWindow)
         {
             if (OwnsTarget)
-                TargetManager.NextAutoTarget.Clear();
+                TargetManager.NextAutoTarget.Cancel(this, _targetRequest);
             _retryAt = now + 3000;
             _spellStarted = null;
         }
@@ -180,7 +180,7 @@ internal sealed class SupportAbilityRunner
         _waitingForBook = false;
         _pendingGump.Clear();
         if (OwnsTarget)
-            TargetManager.NextAutoTarget.Clear();
+            TargetManager.NextAutoTarget.Cancel(this, _targetRequest);
         _targetSerial = 0;
     }
 
@@ -282,7 +282,7 @@ internal sealed class SupportAbilityRunner
             && _world.Player?.Serial != targetSerial)
             return;
 
-        TargetManager.SetAutoTarget(targetSerial, TargetType.Beneficial, timeoutMs: ability.CastTimeMs + TARGET_CURSOR_GRACE_MS);
+        TargetManager.SetAutoTarget(targetSerial, TargetType.Beneficial, timeoutMs: ability.CastTimeMs + TARGET_CURSOR_GRACE_MS, owner: this);
         TargetManager.NextAutoTarget.AllowNeutral = true;
         RememberTarget();
     }
@@ -290,7 +290,7 @@ internal sealed class SupportAbilityRunner
     private void RememberTarget()
     {
         _targetSerial = TargetManager.NextAutoTarget.TargetSerial;
-        _targetExpiry = TargetManager.NextAutoTarget.ExpiresAt;
+        _targetRequest = TargetManager.NextAutoTarget.RequestId;
     }
 
     /// <summary>

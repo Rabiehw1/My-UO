@@ -89,6 +89,30 @@ public sealed class HealingCursorTests
         Assert.True(request.CanAnswer(CursorTarget.Position, TargetType.Neutral));
     }
 
+    [Fact]
+    public void ExpireWithoutCursorAndIgnoreOldOwnerOrRequest()
+    {
+        long now = 0;
+        var request = new AutoTargetInfo(() => now);
+        object owner = new();
+        request.Set(1, TargetType.Beneficial, owner: owner);
+        now = 5000;
+        Assert.False(request.IsSet);
+        Assert.Equal(0u, request.TargetSerial);
+        request.Set(1, TargetType.Neutral, timeoutMs: 10, owner: owner);
+        long previous = request.RequestId;
+        request.Set(1, TargetType.Neutral, timeoutMs: 10, owner: owner);
+        request.Cancel(owner, previous);
+        request.Cancel(new object(), request.RequestId);
+        Assert.True(request.IsSet);
+        now += 10;
+        Assert.False(request.CanAnswer(CursorTarget.Object, TargetType.Neutral));
+        request.Set(2, TargetType.Neutral);
+        now += 100000;
+        request.Cancel(owner, request.RequestId);
+        Assert.True(request.IsSet);
+    }
+
     private sealed class TestMobile() : Mobile(null)
     {
         // Keep the packet body graphic without initializing the game's graphics engine.

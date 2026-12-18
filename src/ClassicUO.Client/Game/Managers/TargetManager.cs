@@ -135,18 +135,44 @@ namespace ClassicUO.Game.Managers
         public bool MatchAnyTargetType { get; set; }
         internal bool AllowNeutral { get; set; }
 
-        // Time.Ticks after which the auto target is ignored; zero never expires.
-        public long ExpiresAt { get; set; }
+        private readonly Func<long> _clock;
+        private long _sequence;
+        private object _owner;
+        public long RequestId { get; private set; }
+        public long ExpiresAt { get; private set; }
 
-        public bool IsSet => TargetSerial != 0 && (ExpiresAt == 0 || Time.Ticks < ExpiresAt);
+        public AutoTargetInfo() : this(() => Environment.TickCount64) { }
+        internal AutoTargetInfo(Func<long> clock) => _clock = clock;
 
-        public void Set(uint serial, TargetType targetType, bool matchAnyTargetType = false, int timeoutMs = 0)
+        // All cursor queries run on the game thread. Expire on access even if no packet arrives.
+        public bool IsSet
         {
+            get
+            {
+                if (ExpiresAt != 0 && _clock() >= ExpiresAt)
+                    Clear();
+                return TargetSerial != 0;
+            }
+        }
+
+        internal void Cancel(object owner, long requestId)
+        {
+            if (owner != null && ReferenceEquals(owner, _owner) && RequestId == requestId)
+                Clear();
+        }
+
+        public void Set(uint serial, TargetType targetType, bool matchAnyTargetType = false, int timeoutMs = 0, object owner = null)
+        {
+            _owner = owner;
+            RequestId = ++_sequence;
+            // Only explicit player actions (no owner) may wait indefinitely.
+            if (timeoutMs <= 0 && owner != null)
+                timeoutMs = 5000;
             AllowNeutral = false;
             TargetSerial = serial;
             ExpectedTargetType = targetType;
             MatchAnyTargetType = matchAnyTargetType;
-            ExpiresAt = timeoutMs > 0 ? Time.Ticks + timeoutMs : 0;
+            ExpiresAt = timeoutMs > 0 ? _clock() + timeoutMs : 0;
         }
 
         // Returns true if this auto target should respond to the given cursor target type.
@@ -158,6 +184,8 @@ namespace ClassicUO.Game.Managers
         public void Clear()
         {
             AllowNeutral = false;
+            _owner = null;
+            RequestId = 0;
             TargetSerial = 0;
             ExpectedTargetType = TargetType.Cancel;
             MatchAnyTargetType = false;
@@ -322,8 +350,8 @@ namespace ClassicUO.Game.Managers
             _targetCursorId = cursorID;
         }
 
-        public static void SetAutoTarget(uint serial, TargetType targetType, bool matchAnyTargetType = false, int timeoutMs = 0) =>
-            NextAutoTarget.Set(serial, targetType, matchAnyTargetType, timeoutMs);
+        public static void SetAutoTarget(uint serial, TargetType targetType, bool matchAnyTargetType = false, int timeoutMs = 0, object owner = null) =>
+            NextAutoTarget.Set(serial, targetType, matchAnyTargetType, timeoutMs, owner);
 
         public void CancelTarget() => CancelTarget(preserveAutoTarget: false);
 

@@ -131,7 +131,7 @@ internal static class TrainerSkillUser
 
         // Match any cursor type: shards differ in which type their skill cursors use.
         if (target != 0)
-            TargetManager.SetAutoTarget(target, TargetType.Neutral, matchAnyTargetType: true, TARGET_TIMEOUT_MS);
+            TargetManager.SetAutoTarget(target, TargetType.Neutral, matchAnyTargetType: true, TARGET_TIMEOUT_MS, typeof(TrainerSkillUser));
 
         GameActions.UseSkill(index);
         return true;

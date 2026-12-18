@@ -227,11 +227,16 @@ namespace ClassicUO.Game.Managers
         public void Update()
         {
             bool bandagesEnabled = IsEnabled;
+            if (!bandagesEnabled)
+                TargetManager.NextAutoTarget.Cancel(this, TargetManager.NextAutoTarget.RequestId);
             if (!bandagesEnabled && (_pendingHeals.Count > 0 || _retryDeadlines.Count > 0))
                 ClearAllPendingHeals();
 
             if (ProfileManager.CurrentProfile?.EnableHealingAssistant != true)
+            {
+                _healing.CancelPending();
                 return;
+            }
 
             if (Time.Ticks < _nextCheckTime)
                 return;
@@ -428,10 +433,11 @@ namespace ClassicUO.Game.Managers
         /// <summary>Uses a bandage (or the self command) on <paramref name="mobile" /> and starts the bandage timer.</summary>
         /// <returns>True if something was sent; false when no bandage was found.</returns>
         internal bool TryTrainingBandage(Mobile mobile) =>
-            !IsBandaging && IsReadyToBandage(allowAfterFish: IsRanger) && SendBandage(mobile);
+            !IsBandaging && IsReadyToBandage(allowAfterFish: IsRanger) && SendBandage(mobile, typeof(Trainer.TrainerSkillUser));
 
-        private bool SendBandage(Mobile mobile)
+        private bool SendBandage(Mobile mobile, object owner = null)
         {
+            owner ??= this;
             World world = World.Instance;
             bool isPlayer = mobile == world.Player;
             if (isPlayer && IsRanger)
@@ -450,11 +456,11 @@ namespace ClassicUO.Game.Managers
             {
                 // If the command opens a target cursor, auto-target self before it arrives
                 if (expectsTarget)
-                    TargetManager.SetAutoTarget(mobile.Serial, TargetType.Beneficial, matchAnyTargetType: true, AUTO_TARGET_TIMEOUT_MS);
+                    TargetManager.SetAutoTarget(mobile.Serial, TargetType.Beneficial, matchAnyTargetType: true, AUTO_TARGET_TIMEOUT_MS, owner);
 
                 GameActions.Say(SelfCommand);
             }
-            else if (!GameActions.UseBandageOnTarget(world, mobile.Serial, AUTO_TARGET_TIMEOUT_MS))
+            else if (!GameActions.UseBandageOnTarget(world, mobile.Serial, AUTO_TARGET_TIMEOUT_MS, owner))
             {
                 return false;
             }
@@ -514,6 +520,8 @@ namespace ClassicUO.Game.Managers
 
         public void Dispose()
         {
+            TargetManager.NextAutoTarget.Cancel(this, TargetManager.NextAutoTarget.RequestId);
+            _healing.CancelPending();
             ClearAllPendingHeals();
             EventSink.OnBuffAddedInternal -= OnBuffAdded;
             EventSink.OnBuffRemovedInternal -= OnBuffRemoved;

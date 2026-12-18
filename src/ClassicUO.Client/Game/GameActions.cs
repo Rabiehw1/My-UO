@@ -1279,7 +1279,7 @@ internal static class GameActions
     /// on auto-targeting it. Nonpositive values use the default wait.
     /// </param>
     /// <returns>True when the bandage request was sent.</returns>
-    internal static bool UseBandageOnTarget(World world, uint target, int autoTargetTimeoutMs = 0)
+    internal static bool UseBandageOnTarget(World world, uint target, int autoTargetTimeoutMs = 0, object owner = null)
     {
         Profile profile = ProfileManager.CurrentProfile;
         ushort graphic = profile?.BandageAgentGraphic ?? 0x0E21;
@@ -1296,7 +1296,7 @@ internal static class GameActions
                 return false;
         }
 
-        SendBandageUse(world, profile, bandage, target, autoTargetTimeoutMs);
+        SendBandageUse(world, profile, bandage, target, autoTargetTimeoutMs, owner);
         return true;
     }
 
@@ -1334,7 +1334,7 @@ internal static class GameActions
         GlobalActionCooldown.BeginCooldown();
     }
 
-    private static void SendBandageUse(World world, Profile profile, Item bandage, uint target, int autoTargetTimeoutMs)
+    private static void SendBandageUse(World world, Profile profile, Item bandage, uint target, int autoTargetTimeoutMs, object owner = null)
     {
         if (!UsesBandageTargetCursor(profile, Client.Game.UO.Version))
             Socket.Send_TargetSelectedObject(bandage.Serial, target);
@@ -1346,7 +1346,7 @@ internal static class GameActions
                 target,
                 profile?.BandageAgentTargetType ?? TargetType.Beneficial,
                 matchAnyTargetType: true,
-                autoTargetTimeoutMs > 0 ? autoTargetTimeoutMs : 2_000
+                autoTargetTimeoutMs > 0 ? autoTargetTimeoutMs : 2_000, owner
             );
 
             // Sent straight away: bandages must not wait in the manual item-use queue.

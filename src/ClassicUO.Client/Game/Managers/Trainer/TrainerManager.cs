@@ -130,6 +130,7 @@ internal sealed class TrainerManager
         BardTrainer.Reset();
         BeggingTrainer.Reset();
         TailoringTrainer.Reset();
+        TargetManager.NextAutoTarget.Cancel(typeof(TrainerSkillUser), TargetManager.NextAutoTarget.RequestId);
         BlacksmithTrainer.Reset();
         BetaCraftTrainer.Reset();
         _profile = null;

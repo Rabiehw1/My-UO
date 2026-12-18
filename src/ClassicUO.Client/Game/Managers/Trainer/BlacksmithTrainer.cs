@@ -126,7 +126,7 @@ internal static class BlacksmithTrainer
         string.Equals(world.ServerName?.Trim(), "Zuluhotel Omega Beta", StringComparison.OrdinalIgnoreCase) ||
         (Settings.GlobalSettings is { Port: 5004 } settings &&
          string.Equals(settings.IP?.Trim(), "zuluhotelomega.dynu.net", StringComparison.OrdinalIgnoreCase));
-    private static long _deadline, _cursorExpiry;
+    private static long _deadline, _cursorRequest;
     private static uint _stack, _tool;
     private static int _categoryDepth;
     private static string? _warning;
@@ -159,7 +159,7 @@ internal static class BlacksmithTrainer
             _betaStock = null;
         _reuseBetaMaterial = false;
         if (!_beta && _pending != null && TargetManager.NextAutoTarget.TargetSerial == _stack &&
-            TargetManager.NextAutoTarget.ExpiresAt == _cursorExpiry)
+            TargetManager.NextAutoTarget.RequestId == _cursorRequest)
             TargetManager.NextAutoTarget.Clear();
         ExistingPieces.Clear();
         SeenBetaPages.Clear();
@@ -272,8 +272,8 @@ internal static class BlacksmithTrainer
         }
         else
         {
-            TargetManager.SetAutoTarget(_stack, TargetType.Neutral, true, 3000);
-            _cursorExpiry = TargetManager.NextAutoTarget.ExpiresAt;
+            TargetManager.SetAutoTarget(_stack, TargetType.Neutral, true, 3000, typeof(BlacksmithTrainer));
+            _cursorRequest = TargetManager.NextAutoTarget.RequestId;
         }
         GameActions.DoubleClick(world, toolSerial, ignoreQueue: beta);
         return true;
@@ -569,7 +569,7 @@ internal static class BlacksmithTrainer
     internal static bool TryMenu(World world, uint serial, ushort id, string title, int count, StackDataReader entries)
     {
         if (_beta || _recovery != Recovery.None || !Waiting(world) || _pending == null ||
-            TargetManager.NextAutoTarget.TargetSerial == _stack)
+            (TargetManager.NextAutoTarget.IsSet && TargetManager.NextAutoTarget.TargetSerial == _stack))
             return false;
         bool smith = serial == _tool || serial == _stack ||
             title.Contains("smith", StringComparison.OrdinalIgnoreCase) ||

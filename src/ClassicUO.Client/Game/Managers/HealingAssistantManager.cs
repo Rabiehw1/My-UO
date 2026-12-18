@@ -25,6 +25,14 @@ internal sealed class HealingAssistantManager
     private long _spellCastGeneration;
     private long _spellFailureVersion;
     private bool _waitingForSpellBook;
+    private long _bookRequest;
+
+    internal void CancelPending()
+    {
+        _bookRequest++;
+        _waitingForSpellBook = false;
+        _spellTargetDeadline = 0;
+    }
     public long NextActionTime { get; private set; }
 
     private bool _lastActionWasFish;
@@ -41,8 +49,7 @@ internal sealed class HealingAssistantManager
         long now = Time.Ticks;
         if (player.IsDead)
         {
-            _spellTargetDeadline = 0;
-            _waitingForSpellBook = false;
+            CancelPending();
             return false;
         }
 
@@ -78,9 +85,10 @@ internal sealed class HealingAssistantManager
                 _ => throw new ArgumentOutOfRangeException(nameof(method))
             };
 
+            long request = ++_bookRequest;
             _waitingForSpellBook = caster.TryCast(book, index, () =>
             {
-                if (!_waitingForSpellBook)
+                if (!_waitingForSpellBook || request != _bookRequest)
                     return;
 
                 _waitingForSpellBook = false;
