@@ -1,10 +1,8 @@
-# TazUO Firebase Polls Format
+# LordBritishKW Client poll format
 
-TazUO community polls are stored in a Firebase realtime database and shown in the in-game
-**Polls** window (opened from the top bar menu). This document describes the JSON shape the
-client expects.
+Polls are disabled by default. The top bar and polls window are available only when a maintainer configures a Firebase database for this project.
 
-- **Database root:** `https://tazuopolls-default-rtdb.firebaseio.com/polls`
+- **Database root** is the empty `BASE_URL` in the parser. Use a project-owned endpoint ending in `/polls` if enabling the feature.
 - **Client parser:** `src/ClassicUO.Client/Game/Managers/FirebasePollsManager.cs`
 - **Window:** `src/ClassicUO.Client/Game/UI/MyraWindows/PollsWindow.cs`
 - **Interactive builder:** `tools/poll_builder.py` — walks you through a poll and prints the JSON entry.
@@ -30,7 +28,7 @@ independently, so a single malformed entry is skipped rather than breaking the r
       "attachments": [
         {
           "type": 0,
-          "data": "https://github.com/PlayTazUO/TazUO"
+          "data": "https://github.com/Rabiehw1/My-UO"
         },
         {
           "type": 1,
@@ -94,7 +92,7 @@ Each attachment is an object:
 
 ```json
 "attachments": [
-  { "type": 0, "data": "https://github.com/PlayTazUO/TazUO" },
+  { "type": 0, "data": "https://github.com/Rabiehw1/My-UO" },
   { "type": 1, "data": "https://example.com/preview.png" }
 ]
 ```

@@ -8,10 +8,10 @@ Player-facing product name and links come from `src/ClassicUO.Client/ClientBrand
 or a project URL in player-facing text; use `ClientBranding` (or the matching `language.ini` value).
 
 - **Repository**: https://github.com/Rabiehw1/My-UO
-- **Upstream (reference only)**: https://github.com/PlayTazUO/TazUO
+- **Client guide**: [docs/client-guide.md](docs/client-guide.md)
 - **Language**: C# targeting .NET 10
 - **Platform**: Windows with support for Mac and Linux via Mono
-- **License**: Based on ClassicUO's open-source license
+- **License**: [BSD 2-Clause](LICENSE.md)
 
 ## Architecture Overview
 
@@ -175,7 +175,7 @@ Indent/charset/EOL come from `.editorconfig`; this section covers what it can't 
 ## Core Features
 
 ### Python Scripting System
-TazUO includes a powerful Python scripting system:
+LordBritishKW Client includes a powerful Python scripting system:
 
 - **Python Integration** (`external/iplib/`)
   - Full IronPython runtime included
@@ -260,7 +260,7 @@ The build system automatically copies platform-specific native libraries:
 ## Asset System
 
 ### UO File Support
-TazUO reads original Ultima Online data files:
+LordBritishKW Client reads original Ultima Online data files:
 - **Art**: Static and item graphics
 - **Animations**: Character and creature animations
 - **Maps**: World geography data
@@ -278,7 +278,7 @@ TazUO reads original Ultima Online data files:
 - **Location**: `src/ClassicUO.Client/Network/`
 - **Handlers**: `PacketHandlers.cs` - Server message processing
 - **Outgoing**: `OutgoingPackets.cs` - Client message generation
-- **Enhanced**: Custom packet extensions for TazUO features
+- **Enhanced**: Custom packet extensions for client features
 
 ### Encryption Support
 - Multiple encryption methods supported
@@ -346,10 +346,10 @@ The scripting API documentation is automatically generated during build via the 
 
 ## External Resources
 
-- **Original ClassicUO**: https://github.com/andreakarasho/ClassicUO
+- **Issue tracker**: https://github.com/Rabiehw1/My-UO/issues
 - **FNA Documentation**: https://fna-xna.github.io/
 - **Ultima Online Technical Resources**: Various community sites for UO file format documentation
-- **Discord Community**: Active development and user community
+- **Scripting**: [API reference](src/ClassicUO.Client/LegionScripting/docs/LegionAPI.md)
 
 - All json serialize and deserialize need to have context generated for them.
 - Don't put a licsense at the top of files you create.

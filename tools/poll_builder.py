@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Interactive builder for a TazUO Firebase poll entry.
+"""Interactive builder for a LordBritishKW Firebase poll entry.
 
 Walks you through the question, type, options, and optional attachments, then
 prints the final JSON for a single poll entry that can be pasted under the
@@ -95,7 +95,7 @@ def ask_attachments():
 
 
 def build_poll():
-    print("--- TazUO Poll Builder ---")
+    print("--- LordBritishKW Poll Builder ---")
 
     question = ""
     while not question:

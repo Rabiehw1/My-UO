@@ -2,12 +2,11 @@
 
 # LordBritishKW Client
 
-**LordBritishKW Client** is an Ultima Online client built on [TazUO](https://github.com/PlayTazUO/TazUO), which is itself
-built on [ClassicUO](https://github.com/ClassicUO/ClassicUO). It is developed independently of both projects.
+**LordBritishKW Client** is an independently developed Ultima Online client.
 
 ## Features
 
-The client includes everything TazUO offers. ***Most*** features can be turned off if you don't want them.
+Most features can be turned off in Options.
 
 - **Grid containers** - find and move items with fully customizable grid containers
 - **Built-in scripting** - Python and Legion Script
@@ -20,8 +19,7 @@ The client includes everything TazUO offers. ***Most*** features can be turned o
 - **Tooltip overrides** - customize and override any tooltip text
 - **Custom fonts** - bring your own TTF fonts for better readability
 
-Detailed guides for these features are on the [TazUO wiki](https://tazuo.org/wiki/home/). The in-game help links
-also point there.
+Read the [client guide](docs/client-guide.md), [scripting reference](src/ClassicUO.Client/LegionScripting/docs/LegionAPI.md) and [changelog](CHANGELOG.md).
 
 ## Building
 

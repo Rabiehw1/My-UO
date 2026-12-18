@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Create a report to help us improve
+about: Create a report to help improve LordBritishKW Client
 title: ''
 labels: bug
 assignees: ''
@@ -28,9 +28,9 @@ If applicable, add screenshots to help explain your problem.
 
 **Information (please complete the following information):**
  - OS: [e.g. win7, win10, win10.17134] (just run `ver` in a command prompt) (for linux-distros `cat /etc/lsb-release`)
- - ClassicUO Version: (can be fetched from the login screen)
+ - LordBritishKW Client version: (can be fetched from the login screen)
  - [ ] Using DEV Version?
- - Launcher: [classicuo_launcher, uof launcher, ...]
+ - Launcher: [built-in launcher, direct launch, other]
 
 **Additional context**
  - How many clients do you run in parallel: 

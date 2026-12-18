@@ -1,6 +1,6 @@
 ---
 name: pr-draft
-description: Draft or review a TazUO pull request description from the branch diff. Use when asked to write a PR body, summarize a branch for a PR, or check an existing PR description for missing items. Filters the diff down to user-observable changes and rejects internal churn.
+description: Draft or review a LordBritishKW pull request description from the branch diff. Use when asked to write a PR body, summarize a branch for a PR, or check an existing PR description for missing items. Filters the diff down to user-observable changes and rejects internal churn.
 ---
 
 # PR Draft
