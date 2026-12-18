@@ -1,5 +1,7 @@
 #nullable enable
 
+using System;
+using System.Globalization;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using ClassicUO.Configuration;
@@ -36,33 +38,54 @@ internal static partial class ShardSkillCaps
         if (profile == null || world.Player == null || System.Array.IndexOf(lines, SHOWCAPS_TITLE) < 0)
             return;
 
-        var texts = new List<(int X, int Y, string Text)>();
+        profile.ShardSkillCaps ??= new();
+        if (Merge(layout, lines, world.Player.Skills, profile.ShardSkillCaps))
+            Apply(world);
+    }
+
+    // The shard displays unsigned whole points. Store tenths in Skill.CapFixed.
+    private static bool Number(string? value, out int result) =>
+        int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out result);
+
+    internal static bool Merge(string layout, string[] lines, Skill[] skills, Dictionary<int, int> caps)
+    {
+        var ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        foreach (Skill skill in skills)
+        {
+            if (string.IsNullOrWhiteSpace(skill?.Name))
+                continue;
+
+            string name = skill.Name.Trim();
+            if (!ids.TryAdd(name, skill.Index))
+                ids[name] = -1; // Ambiguous client names cannot identify a skill.
+        }
+
+        var rows = new List<(int X, int Y, int Id)>();
+        var values = new Dictionary<(int X, int Y), int>();
         foreach (Match match in TextCommand().Matches(layout))
         {
-            int index = int.Parse(match.Groups[3].Value);
-            if (index < lines.Length)
-                texts.Add((int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), lines[index]));
+            if (!Number(match.Groups[3].Value, out int index) || index >= lines.Length ||
+                !Number(match.Groups[1].Value, out int x) || !Number(match.Groups[2].Value, out int y))
+                continue;
+
+            string text = lines[index]?.Trim() ?? string.Empty;
+            if (ids.TryGetValue(text, out int id) && id >= 0 && x <= int.MaxValue - CAP_OFFSET_X)
+                rows.Add((x, y, id));
+            else if (Number(text, out int cap) && cap <= ushort.MaxValue / 10)
+                values[(x, y)] = cap * 10;
         }
 
-        // Skill rows are written in skill ID order; each name has its cap on the same row to its right.
-        var caps = new Dictionary<int, int>();
-        foreach ((int x, int y, string _) in texts)
+        bool learned = false;
+        foreach (var row in rows)
         {
-            foreach ((int capX, int capY, string capText) in texts)
-            {
-                if (capY == y && capX == x + CAP_OFFSET_X && int.TryParse(capText, out int cap))
-                {
-                    caps[caps.Count] = cap * 10;
-                    break;
-                }
-            }
+            if (!values.TryGetValue((row.X + CAP_OFFSET_X, row.Y), out int value))
+                continue;
+
+            caps[row.Id] = value; // Last valid row wins. Missing/invalid rows keep the prior cap.
+            learned = true;
         }
 
-        if (caps.Count == 0)
-            return;
-
-        profile.ShardSkillCaps = caps;
-        Apply(world);
+        return learned;
     }
 
     /// <summary>The learned cap for a skill, in tenths, or <paramref name="fallback"/> when none is known.</summary>
@@ -70,7 +93,7 @@ internal static partial class ShardSkillCaps
     /// <param name="fallback">Cap to use otherwise.</param>
     /// <returns>Cap in tenths.</returns>
     public static ushort CapFor(int skillId, ushort fallback) =>
-        ProfileManager.CurrentProfile?.ShardSkillCaps is { } caps && caps.TryGetValue(skillId, out int cap)
+        ProfileManager.CurrentProfile?.ShardSkillCaps is { } caps && caps.TryGetValue(skillId, out int cap) && (uint)cap <= ushort.MaxValue
             ? (ushort)cap
             : fallback;
 
