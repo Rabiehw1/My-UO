@@ -267,6 +267,12 @@ def main(argv: list[str] | None = None) -> int:
     keys = parse_language_ini(ini_path)
     files = list(iter_source_files(root, scan_dirs, extensions, excluded))
     tokens, dynamic_prefixes = scan_sources(files)
+    # XmlGumpSchema composes keys in helper methods outside TazLang.Get.
+    dynamic_prefixes.update(("xmlgumpeditor_tag_", "xmlgumpeditor_attr_", "xmlgumpeditor_opt_"))
+    # MacroButtonEditorWindow.TooltipFor appends state-specific suffixes.
+    dynamic_prefixes.update(("macrobtneditor_labelhue_", "macrobtneditor_labelopacity_", "macrobtneditor_buttonhue_"))
+    # TopBarGump has an optional UOStore enum value. Retain its lower-case key conservatively.
+    dynamic_prefixes.add("uostore")
     dynamic_prefixes.update(p for p in args.dynamic_prefix if p)
     if not args.no_prefix_heuristic:
         dynamic_prefixes.update(prefix_literals(tokens, {k.key for k in keys}))
