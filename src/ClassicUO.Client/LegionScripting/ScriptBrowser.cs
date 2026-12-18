@@ -18,7 +18,7 @@ internal partial class ScriptBrowserJsonContext : JsonSerializerContext { }
 
 public static class ScriptBrowser
 {
-    public const string REPO = "PlayTazUO/PublicLegionScripts";
+    public const string REPO = ClientBranding.REPOSITORY;
 
     public static void Show() => ScriptBrowserWindow.Show();
 
@@ -142,7 +142,7 @@ internal class GitHubContentCache : IDisposable
     {
         try
         {
-            string url = string.IsNullOrEmpty(path) ? _baseUrl : $"{_baseUrl}/{path}";
+            string url = $"{_baseUrl}/{(string.IsNullOrEmpty(path) ? ClientBranding.SCRIPT_EXAMPLES : path)}";
             string response = await DownloadStringAsync(url);
 
             if (string.IsNullOrEmpty(response))

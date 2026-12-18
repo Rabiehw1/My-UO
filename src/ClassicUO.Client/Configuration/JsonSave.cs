@@ -963,7 +963,7 @@ public abstract class JsonSave<T> where T : JsonSave<T>, INotifyPropertyChanged,
             // The Global\ prefix makes the mutex machine-wide on Windows; it isn't used on Unix.
             string prefix = CUOEnviroment.IsUnix ? string.Empty : "Global\\";
 
-            return $"{prefix}TazUO_JsonSave_{hash}";
+            return $"{prefix}LordBritishKW_JsonSave_{hash}";
         }
     }
 }

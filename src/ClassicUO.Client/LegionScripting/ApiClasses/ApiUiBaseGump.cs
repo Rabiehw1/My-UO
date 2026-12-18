@@ -5,7 +5,7 @@ using ClassicUO.Game.UI.Gumps;
 namespace ClassicUO.LegionScripting.ApiClasses;
 
 /// <summary>
-/// Python API wrapper for Gump (game window) objects in TazUO.
+/// Python API wrapper for Gump (game window) objects in LordBritishKW.
 /// Provides safe, thread-marshaled access to gump properties and methods from Python scripts.
 /// Inherits all control manipulation methods from ApiUiBaseControl.
 /// Used in python API

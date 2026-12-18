@@ -3912,7 +3912,7 @@ def AddControlOnDisposed(control: "ApiUiBaseControl", onDispose: "Any") -> "ApiU
 
 def GetSkill(skill: "str") -> "Skill":
     """
-    Get a skill from the player. See the Skill class for what properties are available: https://github.com/PlayTazUO/TazUO/blob/main/src/ClassicUO.Client/Game/Data/Skill.cs
+    Get a skill from the player. See the Skill class for what properties are available: https://github.com/Rabiehw1/My-UO/blob/main/src/ClassicUO.Client/Game/Data/Skill.cs
     
     **Example:**
     

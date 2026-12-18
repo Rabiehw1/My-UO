@@ -314,7 +314,7 @@ public static class VideoTab
             new VisualContainerProps
             {
                 LabelText = TazLang.Get("mog_buttonscaling"),
-                LabelLink = "https://tazuo.org/wiki/tazuoglobal-scaling/",
+                LabelLink = ClientBranding.GUIDE_URL + "#scaling",
                 Spacing = VisualContainerSpacing.Comfortable
             },
             Option.Slider(

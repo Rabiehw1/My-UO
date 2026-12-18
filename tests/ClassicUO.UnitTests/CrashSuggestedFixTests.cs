@@ -134,7 +134,7 @@ public class CrashSuggestedFixTests
     [Fact]
     public void Get_ReadOnlyFileSystemCrash_ReturnsWritableLocationAdvice()
     {
-        var inner = new System.IO.IOException("Read-only file system : '/opt/tazuo/Fonts'");
+        var inner = new System.IO.IOException("Read-only file system : '/opt/lordbritishkw/Fonts'");
         var exception = new AggregateException(inner);
 
         string fix = CrashSuggestedFix.Get(exception);

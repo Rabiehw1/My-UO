@@ -1,10 +1,10 @@
 ---
 title: ApiUiBaseGump
-description: "Python API wrapper for Gump (game window) objects in TazUO. Provides safe, thread-marshaled access to gump properties and methods from Python scripts. Inherits all control manipulation methods from ApiUiBaseControl. Used in python API"
+description: "Python API wrapper for Gump (game window) objects in LordBritishKW. Provides safe, thread-marshaled access to gump properties and methods from Python scripts. Inherits all control manipulation methods from ApiUiBaseControl. Used in python API"
 ---
 
 ## Class Description
-Python API wrapper for Gump (game window) objects in TazUO.
+Python API wrapper for Gump (game window) objects in LordBritishKW.
 Provides safe, thread-marshaled access to gump properties and methods from Python scripts.
 Inherits all control manipulation methods from ApiUiBaseControl.
 Used in python API

@@ -401,7 +401,7 @@ API.Gumps.AddGump(gump) #Add the gump to the players screen
 | `text` | `string` | ❌ No |  |
 | `size` | `float` | ❌ No | Font size |
 | `color` | `string` | ✅ Yes | Hex color: #FFFFFF. Must begin with #. |
-| `font` | `string` | ✅ Yes | Must have the font installed in TazUO |
+| `font` | `string` | ✅ Yes | Must have the font installed in LordBritishKW |
 | `aligned` | `string` | ✅ Yes | left/center/right. Must set a max width for this to work. |
 | `maxWidth` | `int` | ✅ Yes | Max width before going to the next line |
 | `applyStroke` | `bool` | ✅ Yes | Uses players stroke settings, this turns it on or off |

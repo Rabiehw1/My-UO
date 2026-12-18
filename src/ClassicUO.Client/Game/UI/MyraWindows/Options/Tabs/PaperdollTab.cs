@@ -45,7 +45,7 @@ public class PaperdollTab
         Profile profile = ProfileManager.CurrentProfile;
 
         return OptionsUi.VisualContainer(
-            new VisualContainerProps { LabelText = TazLang.Get("mog_tazuo_modernpaperdoll"), LabelLink = "https://tazuo.org/wiki/alternate-paperdoll/" },
+            new VisualContainerProps { LabelText = TazLang.Get("mog_tazuo_modernpaperdoll"), LabelLink = ClientBranding.GUIDE_URL + "#paperdoll" },
             OptionsUi.CheckBoxGroup(
                 new PropertyBinder(new Accessor<bool>(() => profile.UseModernPaperdoll), TazLang.Get("mog_tazuo_enablemodernpaperdoll")),
                 Option.HuePicker(

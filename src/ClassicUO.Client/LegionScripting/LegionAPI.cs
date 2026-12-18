@@ -1986,7 +1986,7 @@ namespace ClassicUO.LegionScripting
         ///   API.SysMsg("Wearing a helmet!")
         /// ```
         /// </summary>
-        /// <param name="layer">The layer to check, see https://github.com/PlayTazUO/TazUO/blob/main/src/ClassicUO.Client/Game/Data/Layers.cs</param>
+        /// <param name="layer">The layer to check, see https://github.com/Rabiehw1/My-UO/blob/main/src/ClassicUO.Client/Game/Data/Layers.cs</param>
         /// <param name="serial">Optional, if not set it will check yourself, otherwise it will check the mobile requested</param>
         /// <returns>The item if it exists</returns>
         public ApiItem FindLayer(string layer, uint serial = uint.MaxValue) => OnMain
@@ -4947,7 +4947,7 @@ namespace ClassicUO.LegionScripting
         #endregion
 
         /// <summary>
-        /// Get a skill from the player. See the Skill class for what properties are available: https://github.com/PlayTazUO/TazUO/blob/main/src/ClassicUO.Client/Game/Data/Skill.cs
+        /// Get a skill from the player. See the Skill class for what properties are available: https://github.com/Rabiehw1/My-UO/blob/main/src/ClassicUO.Client/Game/Data/Skill.cs
         /// Example:
         /// ```py
         /// skill = API.GetSkill("Hiding")

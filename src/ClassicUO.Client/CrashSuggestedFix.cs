@@ -1298,7 +1298,7 @@ internal static class CrashSuggestedFix
             sb.AppendLine("Suggested fixes:");
             sb.AppendLine("1. Install " + ClientBranding.NAME + " in a folder you own and can write to, such as your home directory (~/" + ClientBranding.SHORT_NAME + " or ~/opt/" + ClientBranding.SHORT_NAME.ToLowerInvariant() + "), and run it from there.");
             sb.AppendLine(
-                "2. If you installed it through a package manager, make the folder writable by your user (for example: sudo chown -R $USER /opt/tazuo) or reinstall it into your home directory.");
+                "2. If you installed it through a package manager, make the folder writable by your user (for example: sudo chown -R $USER /opt/lordbritishkw) or reinstall it into your home directory.");
             sb.AppendLine("3. In a container or sandboxed environment, add a writable volume for the " + ClientBranding.NAME + " folder instead of leaving it read-only.");
             sb.AppendLine("4. If the location must stay read-only, point " + ClientBranding.NAME + " at a data directory on a writable disk and launch it from there.");
             fix = sb.ToString();

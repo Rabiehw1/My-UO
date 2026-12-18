@@ -247,7 +247,7 @@ public static class MiscTab
                 )
             ),
             OptionsUi.VisualContainer(
-                new VisualContainerProps { LabelText = TazLang.Get("mog_misctab_housingtransparency"), LabelLink = "https://tazuo.org/wiki/tazuotrasparenthouses/" },
+                new VisualContainerProps { LabelText = TazLang.Get("mog_misctab_housingtransparency"), LabelLink = ClientBranding.GUIDE_URL + "#housing" },
                 OptionsUi.CheckBoxGroup(
                     new PropertyBinder(new Accessor<bool>(() => profile.ForceHouseTransparency), TazLang.Get("mog_misctab_enablehousetransparency")),
                     Option.Slider(

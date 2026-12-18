@@ -80,8 +80,8 @@ public sealed class TooltipOverrideConfigWindow : MyraControl
         var root = new VerticalStackPanel { Spacing = MyraStyle.STANDARD_SPACING };
 
         root.Widgets.Add(new LinkLabel(
-            TazLang.Get("tooltipconfig_wiki", "Tooltip Overrides Wiki"),
-            "https://tazuo.org?q=tooltip+override",
+            TazLang.Get("tooltipconfig_wiki", "Tooltip overrides guide"),
+            ClientBranding.GUIDE_URL + "#tooltips",
             MyraLabel.TextStyle.P));
 
         root.Widgets.Add(BuildToolbar());

@@ -41,7 +41,7 @@ internal class VersionHistory : NineSliceGump
 
         Add(pos.Position(_scrollArea));
 
-        Add(pos.PositionExact(new HttpClickableLink(TazLang.Get("lang_tazuowiki"), "https://github.com/PlayTazUO/TazUO/wiki", Color.Orange, 15), 25, Height - 20));
+        Add(pos.PositionExact(new HttpClickableLink(TazLang.Get("lang_tazuowiki"), ClientBranding.GUIDE_URL, Color.Orange, 15), 25, Height - 20));
     }
 
     protected override void OnResize(int oldWidth, int oldHeight, int newWidth, int newHeight)

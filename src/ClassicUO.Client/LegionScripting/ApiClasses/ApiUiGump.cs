@@ -363,7 +363,7 @@ public class ApiUiGump(LegionAPI api)
     /// <param name="text"></param>
     /// <param name="size">Font size</param>
     /// <param name="color">Hex color: #FFFFFF. Must begin with #.</param>
-    /// <param name="font">Must have the font installed in TazUO</param>
+    /// <param name="font">Must have the font installed in LordBritishKW</param>
     /// <param name="aligned">left/center/right. Must set a max width for this to work.</param>
     /// <param name="maxWidth">Max width before going to the next line</param>
     /// <param name="applyStroke">Uses players stroke settings, this turns it on or off</param>

@@ -32,6 +32,10 @@ namespace ClassicUO
         /// <summary>Where crash logs and in-game error messages send players to report problems.</summary>
         public const string ISSUES_URL = REPOSITORY_URL + "/issues";
 
+        public const string GUIDE_URL = REPOSITORY_URL + "/blob/main/docs/client-guide.md";
+        public const string SCRIPT_API_URL = REPOSITORY_URL + "/blob/main/src/ClassicUO.Client/LegionScripting/docs/LegionAPI.md";
+        public const string SCRIPT_EXAMPLES = "docs/script-examples";
+
         /// <summary>Changelog opened from the version history window.</summary>
         public const string CHANGELOG_URL = REPOSITORY_URL + "/blob/main/CHANGELOG.md";
 

@@ -201,7 +201,7 @@ public static class ContainersTab
             new VisualContainerProps
             {
                 LabelText = TazLang.Get("mog_containers_labelgridcontainerswiki"),
-                LabelLink = "https://tazuo.org/wiki/tazuogrid-containers/"
+                LabelLink = ClientBranding.GUIDE_URL + "#grid-containers"
             },
             Option.Checkbox(
                 TazLang.Get("mog_tazuo_gridcontainersdefaulttooldstyleview"),
@@ -411,7 +411,7 @@ public static class ContainersTab
             new VisualContainerProps
             {
                 LabelText = TazLang.Get("mog_containers_labelgridcontainerhighlighting"),
-                LabelLink = "https://tazuo.org/wiki/grid-highlighting/"
+                LabelLink = ClientBranding.GUIDE_URL + "#grid-highlighting"
             },
             Option.Slider(
                 TazLang.Get("mog_tazuo_gridhighlightsize"),

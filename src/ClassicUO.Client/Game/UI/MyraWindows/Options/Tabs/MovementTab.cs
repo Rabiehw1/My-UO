@@ -97,7 +97,7 @@ public static class MovementTab
                 search: new SearchMetadata(TazLang.Get("mog_tazuo_turndelay"), Keywords: [TazLang.Get("mog_kw_turn"), TazLang.Get("mog_kw_delay")])
             ),
             OptionsUi.VisualContainer(
-                new VisualContainerProps { LabelText = TazLang.Get("mog_movementtab_controller_label"), LabelLink = "https://tazuo.org/wiki/tazuocontroller-support" },
+                new VisualContainerProps { LabelText = TazLang.Get("mog_movementtab_controller_label"), LabelLink = ClientBranding.GUIDE_URL + "#controller" },
                 OptionsUi.CheckBoxGroup(
                     new PropertyBinder(new Accessor<bool>(() => profile.ControllerEnabled), TazLang.Get("mog_movementtab_controller_enablecontroller")),
                     Option.Slider(

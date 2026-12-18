@@ -7,7 +7,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
-using System.Reflection;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Timer = System.Timers.Timer;
@@ -391,16 +390,20 @@ namespace ClassicUO.Game.Managers.SpellVisualRange
             }
         }
 
+        internal static string ReadBundledConfig()
+        {
+            using Stream stream = typeof(SpellVisualRangeManager).Assembly.GetManifestResourceStream(
+                "ClassicUO.Game.Managers.DefaultSpellIndicatorConfig.json");
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+
         /// <summary>Seeds the cache from the embedded default indicator config.</summary>
         private bool TryLoadEmbeddedDefaults()
         {
             try
             {
-                Assembly assembly = GetType().Assembly;
-                using Stream stream = assembly.GetManifestResourceStream("ClassicUO.Game.Managers.DefaultSpellIndicatorConfig.json");
-                using var reader = new StreamReader(stream);
-
-                SpellRangeInfo[] fileData = JsonSerializer.Deserialize(reader.ReadToEnd(), SpellRangeInfoJsonContext.Default.SpellRangeInfoArray);
+                SpellRangeInfo[] fileData = JsonSerializer.Deserialize(ReadBundledConfig(), SpellRangeInfoJsonContext.Default.SpellRangeInfoArray);
 
                 if (fileData == null || fileData.Length == 0)
                     return false;

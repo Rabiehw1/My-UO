@@ -1463,7 +1463,7 @@ if item:
 
 | Name | Type | Optional | Description |
 | --- | --- | --- | --- |
-| `layer` | `string` | ❌ No | The layer to check, see https://github.com/PlayTazUO/TazUO/blob/main/src/ClassicUO.Client/Game/Data/Layers.cs |
+| `layer` | `string` | ❌ No | The layer to check, see https://github.com/Rabiehw1/My-UO/blob/main/src/ClassicUO.Client/Game/Data/Layers.cs |
 | `serial` | `uint` | ✅ Yes | Optional, if not set it will check yourself, otherwise it will check the mobile requested |
 
 **Return Type:** `ApiItem` - The item if it exists
@@ -3810,7 +3810,7 @@ Use API.Gumps.AddControlOnDisposed instead.
 
 ### GetSkill
 `(skill)`
-Get a skill from the player. See the Skill class for what properties are available: https://github.com/PlayTazUO/TazUO/blob/main/src/ClassicUO.Client/Game/Data/Skill.cs
+Get a skill from the player. See the Skill class for what properties are available: https://github.com/Rabiehw1/My-UO/blob/main/src/ClassicUO.Client/Game/Data/Skill.cs
 
 **Example:**
 

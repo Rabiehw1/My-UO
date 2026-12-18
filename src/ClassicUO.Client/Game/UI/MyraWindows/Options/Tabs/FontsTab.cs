@@ -20,7 +20,7 @@ public static class FontsTab
         return OptionsUi.Vertical(
             Option.Spacer(),
             Option.Custom(
-                () => new LinkLabel(TazLang.Get("mog_chattab_fonttab_fontswikilabel"), "https://tazuo.org/wiki/tazuottf-fonts/")
+                () => new LinkLabel(TazLang.Get("mog_chattab_fonttab_fontswikilabel"), ClientBranding.GUIDE_URL + "#fonts")
                 {
                     HorizontalAlignment = HorizontalAlignment.Stretch
                 },

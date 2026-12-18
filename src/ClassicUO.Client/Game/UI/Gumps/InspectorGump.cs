@@ -202,7 +202,7 @@ namespace ClassicUO.Game.UI.Gumps
                 {
                     StringBuilder sb = new();
                     sb.AppendLine("###################################################");
-                    sb.AppendLine($"CUO version: {CUOEnviroment.Version}");
+                    sb.AppendLine($"Client version: {CUOEnviroment.Version}");
                     sb.AppendLine($"OBJECT TYPE: {_obj.GetType()}");
 
                     foreach (KeyValuePair<string, string> item in dict.OrderBy(s => s.Key)) sb.AppendLine($"{item.Key} = {item.Value}");

@@ -1049,7 +1049,7 @@ namespace ClassicUO.Game.Managers
         private string GetHtmlPage() => @"<!DOCTYPE html>
 <html>
 <head>
-    <title>TazUO World Map</title>
+    <title>[CLIENT_NAME] World Map</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
@@ -1315,7 +1315,7 @@ namespace ClassicUO.Game.Managers
 <body>
     <div id=""controls"">
         <h2 id=""mapTitle"">
-            <span id=""mapTitleText"">TazUO Web Map</span>
+            <span id=""mapTitleText"">[CLIENT_NAME] Web Map</span>
             <button id=""controlsMinimizeBtn"" title=""Minimize/Maximize"">−</button>
         </h2>
         <div class=""control-content"">
@@ -1530,7 +1530,7 @@ namespace ClassicUO.Game.Managers
 
         function updateTitle() {
             if (mapData && mapData.player && mapData.player.name) {
-                document.getElementById('mapTitleText').textContent = `TazUO Web Map - ${mapData.player.name}`;
+                document.getElementById('mapTitleText').textContent = `[CLIENT_NAME] Web Map - ${mapData.player.name}`;
             }
         }
 
@@ -2545,7 +2545,7 @@ namespace ClassicUO.Game.Managers
         setInterval(loadMapTexture, 30000);
     </script>
 </body>
-</html>";
+</html>".Replace("[CLIENT_NAME]", ClientBranding.NAME);
 
         public void Dispose() => Stop();
     }

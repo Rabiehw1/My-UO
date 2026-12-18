@@ -29,9 +29,9 @@ public class ScriptManagerWindow : MyraControl
 {
     private const string SCRIPT_HEADER =
         "# See examples at" +
-        "\n#   https://github.com/PlayTazUO/PublicLegionScripts/" +
+        "\n#   " + ClientBranding.REPOSITORY_URL + "/tree/main/" + ClientBranding.SCRIPT_EXAMPLES +
         "\n# Or documentation at" +
-        "\n#   https://tazuo.org/legion/legionapi/";
+        "\n#   " + ClientBranding.SCRIPT_API_URL;
 
     private static string NoGroupText => TazLang.Get("scriptmanager_nogroup", "No group");
 

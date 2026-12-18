@@ -96,7 +96,7 @@ public static class SpellsTab
                 TazLang.Get("uicommons_download"),
                 TazLang.Get("uicommons_cancel"),
                 null,
-                "https://github.com/PlayTazUO/TazUO/raw/refs/heads/dev/src/ClassicUO.Client/Game/Managers/DefaultSpellIndicatorConfig.json"
+                "bundled"
             ) { X = (ScaleHelper.LogicalWindowWidth >> 1) - 50, Y = (ScaleHelper.LogicalWindowHeight >> 1) - 50 }
         );
 
@@ -106,16 +106,20 @@ public static class SpellsTab
         if (string.IsNullOrWhiteSpace(url))
             return;
 
-        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri uri))
-            return;
-
-        GameActions.Print(World.Instance, TazLang.Get("mog_tazuo_attemptingtodownloadspellconfig"));
-
         try
         {
-            // ReSharper disable once ShortLivedHttpClient
-            using var httpClient = new HttpClient();
-            string fetchResult = await httpClient.GetStringAsync(uri);
+            string fetchResult;
+            if (url.Trim().Equals("bundled", StringComparison.OrdinalIgnoreCase))
+                fetchResult = SpellVisualRangeManager.ReadBundledConfig();
+            else
+            {
+                if (!Uri.TryCreate(url, UriKind.Absolute, out Uri uri))
+                    return;
+
+                GameActions.Print(World.Instance, TazLang.Get("mog_tazuo_attemptingtodownloadspellconfig"));
+                using var httpClient = new HttpClient();
+                fetchResult = await httpClient.GetStringAsync(uri);
+            }
 
             if (SpellVisualRangeManager.Instance.LoadFromString(fetchResult))
                 GameActions.Print(World.Instance, TazLang.Get("mog_tazuo_succesfullydownloadednewspellconfig"));

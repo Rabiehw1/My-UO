@@ -67,7 +67,7 @@ public static class TooltipsTab
                 new VisualContainerProps
                 {
                     LabelText = TazLang.Get("mog_tooltips_labeltooltipoverrides"),
-                    LabelLink = "https://tazuo.org/wiki/tooltip-override/"
+                    LabelLink = ClientBranding.GUIDE_URL + "#tooltips"
                 },
                 Option.Checkbox(
                     TazLang.Get("mog_tazuo_ignoretooltipoverridesformobiles"),

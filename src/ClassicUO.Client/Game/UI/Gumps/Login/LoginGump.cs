@@ -501,7 +501,7 @@ namespace ClassicUO.Game.UI.Gumps.Login
 
             c.Add(new ContextMenuItemEntry(TazLang.Get("cuowebsite"), () =>
             {
-                PlatformHelper.LaunchBrowser("https://www.classicuo.eu");
+                PlatformHelper.LaunchBrowser(ClientBranding.GUIDE_URL);
             }, true, false));
 
             return c;

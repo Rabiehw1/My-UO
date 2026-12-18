@@ -963,17 +963,31 @@ namespace ClassicUO.LegionScripting
             timer.Start();
         }
 
-        /// <summary>
-        /// Download the latest API.py file for legion scripting.
-        /// </summary>
-        public static void DownloadApiPy() => Task.Run
+        internal static void InstallApiStub(string directory)
+        {
+            using var resource = typeof(LegionScripting).Assembly.GetManifestResourceStream("ClassicUO.LegionScripting.API.py")
+                ?? throw new FileNotFoundException("Missing bundled API.py");
+            Directory.CreateDirectory(directory);
+            string temporary = Path.Combine(directory, $".api-{Guid.NewGuid():N}.tmp");
+            try
+            {
+                using (var output = File.Create(temporary))
+                    resource.CopyTo(output);
+                File.Move(temporary, Path.Combine(directory, "API.py"), overwrite: true);
+            }
+            finally
+            {
+                File.Delete(temporary);
+            }
+        }
+
+        /// <summary>Refresh the editor stub from the running client build, including when offline.</summary>
+        public static void RefreshApiPy() => Task.Run
             (() =>
                 {
                     try
                     {
-                        var client = new System.Net.WebClient();
-                        string api = client.DownloadString(new Uri("https://raw.githubusercontent.com/PlayTazUO/TazUO/refs/heads/dev/src/ClassicUO.Client/LegionScripting/docs/API.py"));
-                        File.WriteAllText(Path.Combine(CUOEnviroment.ExecutablePath, "LegionScripts", "API.py"), api);
+                        InstallApiStub(Path.Combine(CUOEnviroment.ExecutablePath, "LegionScripts"));
                         MainThreadQueue.EnqueueAction(() => { GameActions.Print(_world, "Updated API!"); });
                     }
                     catch (Exception ex)
@@ -1011,7 +1025,7 @@ namespace ClassicUO.LegionScripting
 
                                    /// <summary>
                                    /// Provides the global API instance for script IntelliSense.
-                                   /// At runtime, the actual API is injected by TazUO's scripting engine.
+                                   /// At runtime, the actual API is injected by LordBritishKW's scripting engine.
                                    /// </summary>
                                    public static class ScriptContext
                                    {
@@ -1023,7 +1037,7 @@ namespace ClassicUO.LegionScripting
 
                                     <!--
                                       This project provides IntelliSense for C# scripts.
-                                      Build errors are EXPECTED and can be ignored - scripts run independently in TazUO.
+                                      Build errors are EXPECTED and can be ignored - scripts run independently in LordBritishKW.
                                     -->
 
                                     <PropertyGroup>

@@ -42,7 +42,7 @@ public static class ChatTab
         Profile profile = ProfileManager.CurrentProfile;
 
         return OptionsUi.VisualContainer(
-            new VisualContainerProps { LabelText = TazLang.Get("mog_chattab_journal_label"), LabelLink = "https://tazuo.org/wiki/tazuojournal/" },
+            new VisualContainerProps { LabelText = TazLang.Get("mog_chattab_journal_label"), LabelLink = ClientBranding.GUIDE_URL + "#journal" },
             Option.Slider(
                 TazLang.Get("mog_chattab_journal_maxjournalentries"),
                 100,

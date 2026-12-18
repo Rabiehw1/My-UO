@@ -37,7 +37,7 @@ namespace ClassicUO.Game.Managers
 
             Register("updateapi", (s) =>
             {
-                LegionScripting.LegionScripting.DownloadApiPy();
+                LegionScripting.LegionScripting.RefreshApiPy();
             });
 
             Register
