@@ -15,14 +15,14 @@ public sealed class BundledFilesTests
         try
         {
             string scripts = Path.Combine(root.FullName, "LegionScripts");
-            LegionScripting.LegionScripting.InstallApiStub(scripts);
+            global::ClassicUO.LegionScripting.LegionScripting.InstallApiStub(scripts);
             string api = Path.Combine(scripts, "API.py");
             string expected = File.ReadAllText(api);
             Assert.Contains("def SysMsg(", expected);
             Assert.Contains(ClientBranding.REPOSITORY_URL, expected);
             File.WriteAllText(api, "old");
             File.WriteAllText(Path.Combine(scripts, "mine.py"), "pass");
-            LegionScripting.LegionScripting.InstallApiStub(scripts);
+            global::ClassicUO.LegionScripting.LegionScripting.InstallApiStub(scripts);
             Assert.Equal(expected, File.ReadAllText(api));
             Assert.Equal("pass", File.ReadAllText(Path.Combine(scripts, "mine.py")));
             using var defaults = JsonDocument.Parse(SpellVisualRangeManager.ReadBundledConfig());
