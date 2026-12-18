@@ -65,6 +65,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="../../LICENSE.md" Link="LICENSE.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="LegionScripting/docs/API.py" LogicalName="ClassicUO.LegionScripting.API.py" />
     <EmbeddedResource Include="Game\Managers\DefaultSpellIndicatorConfig.json" />
     <EmbeddedResource Include="Configuration\language.ini" />
     <EmbeddedResource Include="Game\UI\Assets\MainDress.png" />

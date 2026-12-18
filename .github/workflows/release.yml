@@ -110,6 +110,8 @@ jobs:
       - id: package
         shell: bash
         run: |
+          cmp LICENSE.md "$OUTPUT_PATH/LICENSE.md"
+          unzip -p "$PACKAGE_NAME.zip" LICENSE.md | cmp LICENSE.md -
           cmp tests/ClassicUO.UnitTests/bin/Release/net10.0/win-x64/LordBritishKW.dll "$OUTPUT_PATH/LordBritishKW.dll"
           echo "source=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "digest=$(sha256sum "$PACKAGE_NAME.zip" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
