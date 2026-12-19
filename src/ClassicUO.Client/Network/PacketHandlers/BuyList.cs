@@ -45,7 +45,7 @@ internal static class BuyList
 
             if (gump == null)
             {
-                gump = new ShopGump(world, vendor, true, 150, 5);
+                gump = new ShopGump(world, vendor);
                 UIManager.Add(gump);
             }
         }

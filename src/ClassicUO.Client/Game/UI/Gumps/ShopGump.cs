@@ -18,7 +18,7 @@ using ClassicUO.Game.Managers.Hotkeys;
 
 namespace ClassicUO.Game.UI.Gumps
 {
-    public class ShopGump : Gump
+    public partial class ShopGump : Gump
     {
         enum ButtonScroll
         {
@@ -350,7 +350,7 @@ namespace ClassicUO.Game.UI.Gumps
 
             int count = _shopScrollArea.Children.Count - 1;
 
-            int y = count > 0 ? _shopScrollArea.Children[count].Bounds.Bottom : 0;
+            int y = _buySearch == null && count > 0 ? _shopScrollArea.Children[count].Bounds.Bottom : 0;
 
             var shopItem = new ShopItem(this, serial, graphic, hue, amount, price, name)
             {
@@ -365,6 +365,7 @@ namespace ClassicUO.Game.UI.Gumps
             shopItem.MouseUp += ShopItem_MouseClick;
             shopItem.MouseDoubleClick += ShopItem_MouseDoubleClick;
             _shopItems.Add(serial, shopItem);
+            _refreshBuyResults = _buySearch != null;
         }
 
         public void SetNameTo(Item item, string name)
@@ -372,6 +373,7 @@ namespace ClassicUO.Game.UI.Gumps
             if (!string.IsNullOrEmpty(name) && _shopItems.TryGetValue(item, out ShopItem shopItem))
             {
                 shopItem.SetName(name, false);
+                _refreshBuyResults = _buySearch != null;
             }
         }
 
@@ -384,7 +386,11 @@ namespace ClassicUO.Game.UI.Gumps
 
             int steps = Mouse.LDragOffset.Y;
 
-            if (_isPressing && steps != 0)
+            if (_buySearch != null)
+            {
+                UpdateBuyWindow(steps);
+            }
+            else if (_isPressing && steps != 0)
             {
                 _leftMiddle.Height = _initialHeight + steps;
 
@@ -448,16 +454,16 @@ namespace ClassicUO.Game.UI.Gumps
 
                 foreach (TransactionItem t in _transactionItems.Values)
                 {
-                    sum += t.Amount * t.Price;
+                    sum += (long)t.Amount * t.Price;
                 }
 
-                _totalLabel.Text = sum.ToString();
+                _totalLabel.Text = _buySearch == null ? sum.ToString() : $"{sum:N0} gp";
                 _updateTotal = false;
             }
 
             if (_playerGoldLabel != null)
             {
-                _playerGoldLabel.Text = World.Player.Gold.ToString();
+                _playerGoldLabel.Text = _buySearch == null ? World.Player.Gold.ToString() : $"{World.Player.Gold:N0} gp";
             }
 
             base.Update();
@@ -492,7 +498,7 @@ namespace ClassicUO.Game.UI.Gumps
         {
             var shopItem = (ShopItem)sender;
 
-            if (shopItem.Amount <= 0)
+            if (e.Button != MouseButtonType.Left || shopItem.Amount <= 0)
             {
                 return;
             }
@@ -524,7 +530,7 @@ namespace ClassicUO.Game.UI.Gumps
                 _transactionDataBox.Add(transactionItem);
                 _transactionItems.Add(shopItem.LocalSerial, transactionItem);
                 _transactionDataBox.WantUpdateSize = true;
-                _transactionDataBox.ReArrangeChildren();
+                _transactionDataBox.ReArrangeChildren(_buySearch == null ? 0 : 6);
             }
 
             shopItem.Amount -= total;
@@ -561,7 +567,7 @@ namespace ClassicUO.Game.UI.Gumps
             _transactionItems.Remove(transactionItem.LocalSerial);
             transactionItem.Dispose();
             _transactionDataBox.WantUpdateSize = true;
-            _transactionDataBox.ReArrangeChildren();
+            _transactionDataBox.ReArrangeChildren(_buySearch == null ? 0 : 6);
             _updateTotal = true;
         }
 
@@ -581,11 +587,7 @@ namespace ClassicUO.Game.UI.Gumps
 
         private void ShopItem_MouseClick(object sender, MouseEventArgs e)
         {
-            foreach (
-                ShopItem shopItem in _shopScrollArea.Children
-                    .SelectMany(o => o.Children)
-                    .OfType<ShopItem>()
-            )
+            foreach (ShopItem shopItem in _shopItems.Values)
             {
                 shopItem.IsSelected = shopItem == sender;
             }
@@ -596,6 +598,9 @@ namespace ClassicUO.Game.UI.Gumps
             switch ((Buttons)buttonID)
             {
                 case Buttons.Accept:
+                    if (_buySearch != null && _transactionItems.Count == 0)
+                        return;
+
                     Tuple<uint, ushort>[] items = _transactionItems
                         .Select(t => new Tuple<uint, ushort>(t.Key, (ushort)t.Value.Amount))
                         .ToArray();
@@ -651,12 +656,19 @@ namespace ClassicUO.Game.UI.Gumps
                 Graphic = graphic;
                 Hue = hue;
                 Price = price;
-                Name = name;
+                Name = name ?? string.Empty;
 
-                var line = new ResizePicLine(0x39) { X = 10, Width = 190 };
-                Add(line);
+                bool searchable = gump._buySearch != null;
+                ushort textHue = searchable ? (ushort)0x0481 : (ushort)0x0219;
+                int dividerHeight = 0;
+                if (!searchable)
+                {
+                    var line = new ResizePicLine(0x39) { X = 10, Width = 190 };
+                    Add(line);
+                    dividerHeight = line.Height;
+                }
 
-                int offY = 15;
+                int offY = searchable ? 4 : 15;
 
                 string itemName = StringHelper.CapitalizeAllWords(Name);
 
@@ -671,8 +683,8 @@ namespace ClassicUO.Game.UI.Gumps
                     _name = new Label(
                         subname,
                         true,
-                        0x219,
-                        110,
+                        textHue,
+                        searchable ? 215 : 110,
                         1,
                         FontStyle.None,
                         TEXT_ALIGN_TYPE.TS_LEFT,
@@ -695,20 +707,20 @@ namespace ClassicUO.Game.UI.Gumps
                     _amountLabel = new Label(
                         count.ToString(),
                         true,
-                        0x0219,
+                        textHue,
                         35,
                         1,
                         FontStyle.None,
                         TEXT_ALIGN_TYPE.TS_RIGHT
                     )
                     {
-                        X = 168,
+                        X = searchable ? 274 : 168,
                         Y = offY + (height >> 2)
                     }
                 );
 
-                Width = 220;
-                Height = Math.Max(50, height) + line.Height;
+                Width = searchable ? 312 : 220;
+                Height = Math.Max(50, height) + dividerHeight;
 
                 WantUpdateSize = false;
 
@@ -734,7 +746,9 @@ namespace ClassicUO.Game.UI.Gumps
                 {
                     foreach (Label label in Children.OfType<Label>())
                     {
-                        label.Hue = (ushort)(value ? 0x0021 : 0x0219);
+                        label.Hue = _gump._buySearch == null
+                            ? (ushort)(value ? 0x0021 : 0x0219)
+                            : (ushort)(value ? 0x0035 : 0x0481);
                     }
                 }
             }
@@ -742,7 +756,7 @@ namespace ClassicUO.Game.UI.Gumps
             public uint Price { get; }
             public ushort Hue { get; }
             public ushort Graphic { get; }
-            public string Name { get; }
+            public string Name { get; private set; }
 
             public bool NameFromCliloc { get; set; }
 
@@ -768,10 +782,14 @@ namespace ClassicUO.Game.UI.Gumps
 
             public void SetName(string s, bool new_name)
             {
+                Name = s;
                 _name.Text = new_name
                     ? $"{s}: {Price}"
                     : string.Format(TazLang.Get("item0_price1"), s, Price);
                 WantUpdateSize = false;
+
+                if (_gump._buySearch != null)
+                    Height = Math.Max(50, _name.Height + 10);
             }
 
             public override bool OnMouseDoubleClick(int x, int y, MouseButtonType button) => true;

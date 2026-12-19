@@ -83,7 +83,7 @@ internal static class OpenContainer
             if (ProfileManager.CurrentProfile.UseModernShopGump)
                 UIManager.Add(modernShopGump = new ModernShopGump(world, vendor, true));
             else
-                UIManager.Add(gump = new ShopGump(world, serial, true, 150, 5));
+                UIManager.Add(gump = new ShopGump(world, serial));
 
 
             var buyList = new List<Item>();
@@ -92,7 +92,7 @@ internal static class OpenContainer
             {
                 Item item = vendor.FindItemByLayer(layer);
 
-                LinkedObject first = item.Items;
+                LinkedObject first = item?.Items;
 
                 if (first == null)
                     //Log.Warn("buy item not found");
@@ -281,7 +281,7 @@ internal static class OpenContainer
             if (ProfileManager.CurrentProfile.UseModernShopGump)
                 UIManager.Add(modernShopGump = new ModernShopGump(world, vendor, true));
             else
-                UIManager.Add(gump = new ShopGump(world, serial, true, 150, 5));
+                UIManager.Add(gump = new ShopGump(world, serial));
 
 
             var buyList = new List<Item>();
