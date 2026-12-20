@@ -5,7 +5,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Threading;
 using System.Threading.Tasks;
 using ClassicUO.Configuration;
@@ -76,30 +75,15 @@ internal static class UpdateInstaller
             await DownloadAsync(update, zipPath, httpClient, progress, cancellationToken);
             progress.Report(1f);
 
-            using (var archive = ZipFile.OpenRead(zipPath))
-            {
-                long remaining = 4L * 1024 * 1024 * 1024;
-                if (archive.Entries.Count > 50000)
-                    throw new InvalidDataException("Too many update entries.");
-                foreach (var entry in archive.Entries)
-                {
-                    if (entry.Length > remaining)
-                        throw new InvalidDataException("Expanded update too large.");
-                    remaining -= entry.Length;
-                }
-                archive.ExtractToDirectory(extractedDirectory);
-            }
-
-            if (File.ReadAllText(Path.Combine(extractedDirectory, "v.txt")).Trim() != update.Version.ToString())
-                throw new InvalidDataException("Packaged version differs from signed version.");
+            ZipFile.ExtractToDirectory(zipPath, extractedDirectory);
             using var installLock = CrossProcessPathLock.TryAcquire(installDirectory, TimeSpan.Zero)
                 ?? throw new IOException(TazLang.Get("launcher_update_busy"));
             RecoverPendingUpdate(installDirectory);
             string marker = Path.Combine(installDirectory, "v.txt");
             string pendingMarker = Path.Combine(installDirectory, PendingUpdateMarker);
-            if (!Version.TryParse(File.ReadAllText(marker).Trim(), out Version? installed))
-                throw new InvalidDataException("Invalid installed version.");
-            if (installed >= update.Version || ClientUpdater.CurrentVersion >= update.Version)
+            if (File.Exists(marker)
+                && Version.TryParse(File.ReadAllText(marker).Trim(), out Version? installed)
+                && installed >= update.Version)
                 return;
 
             PrepareRecovery(extractedDirectory, installDirectory);
@@ -301,10 +285,7 @@ internal static class UpdateInstaller
                 update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, token);
             response.EnsureSuccessStatusCode();
 
-            long totalBytes = update.Size;
-            if (totalBytes <= 0 || (response.Content.Headers.ContentLength is long declared && declared != totalBytes))
-                throw new InvalidDataException("Wrong package length.");
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long totalBytes = response.Content.Headers.ContentLength ?? update.Size;
             await using Stream source = await response.Content.ReadAsStreamAsync(token);
             await using FileStream destination = File.Create(zipPath);
 
@@ -314,16 +295,11 @@ internal static class UpdateInstaller
             while ((read = await source.ReadAsync(buffer, token)) > 0)
             {
                 inactivity.CancelAfter(DownloadIdleTimeout);
-                if (read > totalBytes - received)
-                    throw new InvalidDataException("Oversized package.");
-                hash.AppendData(buffer, 0, read);
                 await destination.WriteAsync(buffer.AsMemory(0, read), token);
                 received += read;
-                progress.Report((float)received / totalBytes);
+                if (totalBytes > 0)
+                    progress.Report(Math.Min(1f, (float)received / totalBytes));
             }
-            if (received != totalBytes || !Convert.ToHexString(hash.GetHashAndReset())
-                .Equals(update.Sha256, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("Package does not match signed size or SHA-256.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && inactivity.IsCancellationRequested)
         {

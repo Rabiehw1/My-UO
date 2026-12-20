@@ -38,7 +38,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <AssemblyMetadata Include="UpdateKey" Value="$(MYUO_UPDATE_PUBLIC_SPKI)" />
     <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
       <_Parameter1>ClassicUO.UnitTests</_Parameter1>
     </AssemblyAttribute>

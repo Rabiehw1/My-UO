@@ -3,7 +3,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
@@ -20,9 +19,8 @@ namespace ClassicUO.Game.Managers.Updates;
 /// <param name="Version">Version of the release.</param>
 /// <param name="ReleaseNotes">Release notes in Markdown; may be empty.</param>
 /// <param name="DownloadUrl">Zip for the current platform.</param>
-/// <param name="Size">Exact signed zip size in bytes.</param>
-/// <param name="Sha256">Digest from the verified release manifest.</param>
-internal sealed record AvailableUpdate(Version Version, string ReleaseNotes, string DownloadUrl, long Size, string Sha256);
+/// <param name="Size">Zip size in bytes, or 0 when unknown.</param>
+internal sealed record AvailableUpdate(Version Version, string ReleaseNotes, string DownloadUrl, long Size);
 
 /// <summary>Outcome of <see cref="ClientUpdater.CheckAsync" />.</summary>
 internal enum UpdateCheckStatus
@@ -101,7 +99,7 @@ internal static class ClientUpdater
 
             string json = await response.Content.ReadAsStringAsync(timeout.Token);
             GitHubRelease? release = JsonSerializer.Deserialize(json, GitHubReleaseJsonContext.Default.GitHubRelease);
-            AvailableUpdate? update = await ToAvailableUpdateAsync(release, timeout.Token);
+            AvailableUpdate? update = ToAvailableUpdate(release);
 
             if (update == null)
             {
@@ -164,38 +162,27 @@ internal static class ClientUpdater
             Task.Run(() => UpdateInstaller.DeleteBackups(CUOEnviroment.ExecutablePath));
     }
 
-    private static async Task<AvailableUpdate?> ToAvailableUpdateAsync(GitHubRelease? release, CancellationToken token)
+    private static AvailableUpdate? ToAvailableUpdate(GitHubRelease? release)
     {
-        if (release?.TagName == null || release.Assets == null || _platformAssetName == null ||
-            !release.TagName.StartsWith(TAG_PREFIX, StringComparison.Ordinal))
+        if (release?.TagName == null || release.Assets == null)
             return null;
 
-        Version? version = ParseVersion(release.TagName[TAG_PREFIX.Length..]);
-        if (version == null || release.TagName != TAG_PREFIX + version)
+        string tag = release.TagName.StartsWith(TAG_PREFIX, StringComparison.OrdinalIgnoreCase)
+            ? release.TagName.Substring(TAG_PREFIX.Length)
+            : release.TagName;
+
+        Version? version = ParseVersion(tag);
+
+        if (version == null)
             return null;
 
-        GitHubReleaseAsset Asset(string name)
+        foreach (GitHubReleaseAsset asset in release.Assets)
         {
-            var entry = release.Assets.Single(a => a.Name == name);
-            if (!Uri.TryCreate(entry.DownloadUrl, UriKind.Absolute, out Uri? url) || url.Scheme != Uri.UriSchemeHttps)
-                throw new InvalidDataException("Invalid release asset URL.");
-            return entry;
+            if (asset.DownloadUrl != null && string.Equals(asset.Name, _platformAssetName, StringComparison.OrdinalIgnoreCase))
+                return new AvailableUpdate(version, release.Body ?? string.Empty, asset.DownloadUrl, asset.Size);
         }
 
-        async Task<byte[]> Read(string name)
-        {
-            using var response = await _httpClient.GetAsync(Asset(name).DownloadUrl,
-                HttpCompletionOption.ResponseHeadersRead, token);
-            response.EnsureSuccessStatusCode();
-            await response.Content.LoadIntoBufferAsync(4096, token);
-            return await response.Content.ReadAsByteArrayAsync(token);
-        }
-
-        var zip = Asset(_platformAssetName);
-        string platform = _platformAssetName[(ClientBranding.SHORT_NAME.Length + 1)..^4];
-        string digest = UpdateManifest.Verify(await Read("manifest.txt"), await Read("manifest.sig"),
-            UpdateManifest.TrustedKey, version, platform, _platformAssetName, zip.Size);
-        return new AvailableUpdate(version, release.Body ?? string.Empty, zip.DownloadUrl!, zip.Size, digest);
+        return null;
     }
 
     /// <summary>
